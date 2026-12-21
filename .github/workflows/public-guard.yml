@@ -1,0 +1,109 @@
+name: Public guard
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  public-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR commits and merge tree without a checkout
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        shell: python
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          blocked_dirs = {b"spec", b"captures", b"plans", b"tools"}
+          blocked_suffixes = (b".jks", b".keystore", b".mp4", b".btsnoop", b".pcap")
+          email_pattern = re.compile(rb"[\w.%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}", re.I)
+          home_pattern = re.compile(
+              rb"(?:[a-z]:(?:/+|\\+)" + b"Users" + rb"(?:/+|\\+)|/" + b"Users" + b"/)",
+              re.I,
+          )
+          allowed_emails = {
+              b"11498775+subenoeva@users.noreply.github.com",
+              b"noreply@github.com",
+          }
+          guard_path = b".github/workflows/public-guard.yml"
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def entries(commit):
+              for entry in git("ls-tree", "-rz", commit).split(b"\0"):
+                  if entry:
+                      metadata, path = entry.split(b"\t", 1)
+                      mode, kind, oid = metadata.split()
+                      yield path, mode, kind, oid
+
+          def inspect(commit, changed, trusted_guard):
+              violations = 0
+              guard = None
+              for path, mode, kind, oid in entries(commit):
+                  parts = path.lower().split(b"/")
+                  if path == guard_path:
+                      guard = (mode, oid)
+                  if (
+                      blocked_dirs.intersection(parts[:-1])
+                      or parts[-1] == b"local.properties"
+                      or parts[-1].endswith(blocked_suffixes)
+                      or mode in {b"120000", b"160000"}
+                  ):
+                      violations += 1
+                      continue
+                  if path not in changed or kind != b"blob" or oid in checked_blobs:
+                      continue
+                  checked_blobs.add(oid)
+                  content = git("cat-file", "blob", oid.decode("ascii"))
+                  if home_pattern.search(content) or any(
+                      email.lower() not in allowed_emails for email in email_pattern.findall(content)
+                  ):
+                      violations += 1
+              if trusted_guard is not None and guard != trusted_guard:
+                  sys.exit(f"Public guard workflow differs from base at {commit}.")
+              if violations:
+                  sys.exit(f"Public guard found prohibited paths or content at {commit} ({violations}).")
+
+          base, head, merge = (os.environ[key] for key in ("BASE_SHA", "HEAD_SHA", "MERGE_SHA"))
+          if any(not re.fullmatch(r"[a-f0-9]{40}", sha) for sha in (base, head, merge)):
+              sys.exit("Invalid event revision.")
+
+          checked_blobs = set()
+          original_dir = os.getcwd()
+          with tempfile.TemporaryDirectory() as repository:
+              os.chdir(repository)
+              try:
+                  git("init", "--bare", "--quiet")
+                  git("fetch", "--quiet", "--no-tags",
+                      f"https://github.com/{os.environ['GITHUB_REPOSITORY']}.git", merge)
+                  parents = git("rev-list", "--parents", "-n", "1", merge).decode().split()
+                  if parents != [merge, base, head]:
+                      sys.exit("The fetched merge revision does not match the event base and head.")
+
+                  trusted_guard = next(
+                      ((mode, oid) for path, mode, _, oid in entries(base) if path == guard_path),
+                      None,
+                  )
+                  commits = git("rev-list", f"{base}..{head}").decode().splitlines()
+                  diff_options = ("--name-only", "-z", "--no-renames", "--diff-filter=AMT")
+                  for commit in commits:
+                      paths = git("diff-tree", "--no-commit-id", "--root", "-m", "-r",
+                                  *diff_options, commit).split(b"\0")
+                      inspect(commit, set(paths), trusted_guard)
+
+                  paths = git("diff", *diff_options, base, merge, "--").split(b"\0")
+                  inspect(merge, set(paths), trusted_guard)
+                  print(f"Checked {len(commits)} commits and merge {merge} for PR head {head}.")
+              finally:
+                  os.chdir(original_dir)

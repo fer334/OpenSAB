@@ -1,0 +1,135 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (for example 1.2.0)
+        type: string
+        required: true
+      dry_run:
+        description: Preview the generated changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a dispatch from main
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+        run: test "$DISPATCH_REF" = refs/heads/main
+
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+
+      - name: Prepare version and changelogs
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: python
+        run: |
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True, encoding="utf-8").strip()
+
+          def parse_version(value):
+              if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+                  sys.exit("Expected a release version in X.Y.Z format.")
+              return tuple(map(int, value.split(".")))
+
+          def replace_once(text, pattern, replacement, path):
+              result, count = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+              if count != 1:
+                  sys.exit(f"Expected exactly one match in {path}.")
+              return result
+
+          version = os.environ["RELEASE_VERSION"]
+          requested = parse_version(version)
+          build = Path("app/build.gradle.kts")
+          text = build.read_text(encoding="utf-8")
+          code_pattern = r"^([ \t]*versionCode = )([0-9]+)$"
+          version_pattern = r'^([ \t]*versionName = )"([^"]+)"$'
+          code_match = re.search(code_pattern, text, flags=re.MULTILINE)
+          version_match = re.search(version_pattern, text, flags=re.MULTILINE)
+          if not code_match or not version_match:
+              sys.exit("Could not read the app version.")
+          current = version_match[2]
+          if requested <= parse_version(current):
+              sys.exit("The release version must be greater than the current version.")
+
+          code = int(code_match[2]) + 1
+          build_text = replace_once(text, code_pattern, lambda match: match[1] + str(code), build)
+          build_text = replace_once(
+              build_text, version_pattern, lambda match: f'{match[1]}"{version}"', build
+          )
+          updates = {build: build_text}
+          placeholder = rf"^([ \t]*placeholder: )({re.escape(current)})$"
+          for template in sorted(Path(".github/ISSUE_TEMPLATE").glob("*.yml")):
+              content = template.read_text(encoding="utf-8")
+              if re.search(placeholder, content, re.MULTILINE):
+                  updates[template] = replace_once(
+                      content, placeholder, lambda match: match[1] + version, template
+                  )
+          if len(updates) == 1:
+              sys.exit("No issue forms contain the current version placeholder.")
+
+          tags = git("tag", "--merged", "HEAD").splitlines()
+          app_tags = [
+              tag for tag in tags
+              if re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag)
+          ]
+          last_tag = max(app_tags, key=lambda tag: parse_version(tag[1:]), default=None)
+          revision = f"{last_tag}..HEAD" if last_tag else "HEAD"
+          log = git("log", "--oneline", revision)
+          fallback = {"en-US": "Maintenance release.", "es-ES": "Versión de mantenimiento."}
+          for locale, message in fallback.items():
+              changelog = Path(f"fastlane/metadata/android/{locale}/changelogs/{code}.txt")
+              if changelog.exists():
+                  sys.exit(f"Changelog already exists: {changelog}")
+              updates[changelog] = (log or message)[:499].rstrip() + "\n"
+
+          for path, content in updates.items():
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_text(content, encoding="utf-8")
+              git("add", "--", str(path))
+
+      - name: Preview release changes
+        if: inputs.dry_run
+        run: git --no-pager diff --cached --stat
+
+      - name: Open release pull request
+        if: ${{ !inputs.dry_run }}
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Set RELEASE_PR_TOKEN with repository Contents and Pull requests write access."
+            exit 1
+          fi
+          branch="release/v$RELEASE_VERSION"
+          if [ -n "$(git ls-remote --heads origin "refs/heads/$branch")" ]; then
+            echo "::error::The release branch already exists."
+            exit 1
+          fi
+          git config user.name subenoeva
+          git config user.email 11498775+subenoeva@users.noreply.github.com
+          gh auth setup-git
+          git switch -c "$branch"
+          git commit -m "Release $RELEASE_VERSION"
+          git push --force-with-lease="refs/heads/$branch:" origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Release $RELEASE_VERSION" \
+            --body "Updates the app version, issue forms and draft store changelogs."
