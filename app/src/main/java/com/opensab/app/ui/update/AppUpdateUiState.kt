@@ -100,13 +100,14 @@ fun formatMegabytes(bytes: Long, locale: Locale = Locale.getDefault()): String {
  * Lightweight pure parser for GitHub Releases markdown notes into headings, bullets, and paragraphs,
  * stripping inline emphasis and code ticks for clean Material typography.
  */
-fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNoteBlock> {
-    if (markdown.isBlank()) return emptyList()
+fun parseReleaseNotesBlocks(markdown: String, locale: Locale = Locale.getDefault()): List<ReleaseNoteBlock> {
+    val localizedNotes = selectReleaseNotes(markdown, locale)
+    if (localizedNotes.isBlank()) return emptyList()
     val blocks = mutableListOf<ReleaseNoteBlock>()
     val headingPrefix = Regex("^#{1,6}\\s+")
     val bulletPrefix = Regex("^[-*+]\\s+")
 
-    for (rawLine in markdown.lineSequence()) {
+    for (rawLine in localizedNotes.lineSequence()) {
         val line = rawLine.trim()
         if (line.isEmpty() || line == "---" || line == "***") continue
         when {
@@ -125,6 +126,20 @@ fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNoteBlock> {
         }
     }
     return blocks
+}
+
+private val releaseNotesLanguageMarker = Regex("(?m)^[ \t]*<!-- lang:([a-z]+) -->[ \t]*\r?$")
+
+private fun selectReleaseNotes(markdown: String, locale: Locale): String {
+    val markers = releaseNotesLanguageMarker.findAll(markdown).toList()
+    if (markers.isEmpty()) return markdown
+    fun section(language: String): String? {
+        val index = markers.indexOfFirst { it.groupValues[1] == language }
+        if (index < 0) return null
+        val end = markers.getOrNull(index + 1)?.range?.first ?: markdown.length
+        return markdown.substring(markers[index].range.last + 1, end).takeIf { it.isNotBlank() }
+    }
+    return if (locale.language == "es") section("es") ?: section("en").orEmpty() else section("en").orEmpty()
 }
 
 private val inlineLinkRegex = Regex("\\[([^\\]]+)]\\([^)]+\\)")

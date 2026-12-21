@@ -24,6 +24,41 @@ class AppUpdateDisplayTest {
     )
 
     @Test
+    fun selectsSpanishNotesForSpanishLocalesIncludingMexico() {
+        val notes = "<!-- lang:en -->\n- English\n<!-- lang:es -->\n- Espa\u00f1ol"
+        for (tag in listOf("es-ES", "es-MX")) {
+            assertEquals(listOf(ReleaseNoteBlock.Bullet("Espa\u00f1ol")), parseReleaseNotesBlocks(notes, Locale.forLanguageTag(tag)))
+        }
+    }
+
+    @Test
+    fun selectsOnlyEnglishNotesForEnglishAndFrenchLocales() {
+        val notes = "<!-- lang:en -->\n- English\n<!-- lang:es -->\n- Espa\u00f1ol"
+        for (locale in listOf(Locale.US, Locale.FRENCH)) {
+            assertEquals(listOf(ReleaseNoteBlock.Bullet("English")), parseReleaseNotesBlocks(notes, locale))
+        }
+    }
+
+    @Test
+    fun fallsBackToEnglishWhenSpanishNotesAreMissing() {
+        val notes = "<!-- lang:en -->\n- English"
+        assertEquals(listOf(ReleaseNoteBlock.Bullet("English")), parseReleaseNotesBlocks(notes, Locale.forLanguageTag("es-MX")))
+    }
+
+    @Test
+    fun treatsUnmarkedNotesAsTheLegacyBody() {
+        val notes = "## What's new\n- First fix\nThank you!"
+        assertEquals(
+            listOf(
+                ReleaseNoteBlock.Heading("What's new"),
+                ReleaseNoteBlock.Bullet("First fix"),
+                ReleaseNoteBlock.Paragraph("Thank you!"),
+            ),
+            parseReleaseNotesBlocks(notes, Locale.forLanguageTag("es-MX"))
+        )
+    }
+
+    @Test
     fun bannerShowsOnlyWhenActionableNotDismissedAndNotConnected() {
         val available = AppUpdateUiState(
             updateState = AppUpdateState.Available(release, dismissed = false),
