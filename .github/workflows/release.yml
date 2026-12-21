@@ -3,8 +3,10 @@ name: Release
 # A tag v<versionName> builds the signed APK and opens a draft release with it and its checksum.
 # The draft is published by hand, after a look: nothing reaches users from a tag alone.
 #
-# Secrets: OPENSAB_KEYSTORE_BASE64 (the release keystore, base64), OPENSAB_KEYSTORE_PASSWORD,
-# OPENSAB_KEY_ALIAS and OPENSAB_KEY_PASSWORD.
+# The job runs in the `release` environment: only v* tags may deploy to it and a maintainer
+# approves each run, so the signing secrets stay out of reach of branches and fork PRs.
+# Secrets (environment `release`): OPENSAB_KEYSTORE_BASE64 (the release keystore, base64),
+# OPENSAB_KEYSTORE_PASSWORD, OPENSAB_KEY_ALIAS and OPENSAB_KEY_PASSWORD.
 
 on:
   push:
@@ -16,6 +18,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    environment: release
 
     steps:
       - name: Checkout repository
