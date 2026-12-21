@@ -75,6 +75,34 @@ class AndroidMediaAppLauncherTest {
     }
 
     @Test
+    fun platformWakeLockFailuresDoNotInterruptPlayback() = testScope.runTest {
+        val failingLock = object : WakeLockSeam {
+            override val isHeld = true
+            override fun acquire(timeoutMs: Long) = throw SecurityException("WAKE_LOCK denied")
+            override fun release() = throw RuntimeException("WakeLock under-locked")
+        }
+        val conn = fakeBrowserFactory.getOrCreate("com.spotify.music")
+        var result: Boolean? = null
+        AndroidMediaAppLauncher(
+            wakeLockSeam = AndroidWakeLockSeam(failingLock),
+            browserFactory = fakeBrowserFactory,
+            audioKeyDispatcher = fakeAudioKeyDispatcher,
+            coroutineScope = testScope,
+            dispatcher = testDispatcher,
+            appOpener = null,
+            sessionSource = null,
+            coldStartMediaIdProvider = { null }
+        ).launchAndPlay("com.spotify.music") { result = it }
+        testScheduler.runCurrent()
+
+        conn.simulateConnected(BrowserReady(rootId = "root", initialState = 3))
+        testScheduler.runCurrent()
+
+        assertEquals(true, result)
+        assertTrue(conn.isDisconnected)
+    }
+
+    @Test
     fun playsItemDirectlyWhenRootItemIsPlayable() = testScope.runTest {
         val conn = fakeBrowserFactory.getOrCreate("com.spotify.music")
         conn.rootItems = listOf(MediaBrowserItem("track-1", isPlayable = true, isBrowsable = false))

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +52,8 @@ sealed interface CrashAlertState {
  * are serialized under [lock] because UI simulations run on the main thread while session
  * monitoring runs on the session dispatcher.
  *
+ * Each real countdown job owns its own bounded wake lease through SMS dispatch.
+ *
  * [CrashAlertController] owns both acceptance of [cancel] and the SMS commitment decision.
  * The sender requests commitment immediately before dispatch. Under [lock] the current run
  * commits the cooldown and enters [CrashAlertState.SosSending], which a rider press cannot cancel.
@@ -70,6 +73,7 @@ class CrashAlertController(
     private val currentVehicleName: () -> String? = { null },
     private val resultDisplayMillis: Long = DEFAULT_RESULT_DISPLAY_MILLIS,
     private val postSosCooldownMillis: Long = DEFAULT_POST_SOS_COOLDOWN_MILLIS,
+    private val holdAwake: (timeoutMillis: Long) -> AutoCloseable? = { null },
 ) {
     private data class SosCommit(val runId: Long, val atMillis: Long)
 
@@ -118,56 +122,72 @@ class CrashAlertController(
                 return
             }
 
+            val deadlineMillis = clockMillis() + totalSeconds * 1_000L
             val runId = ++activeRunId
             jobToCancel = countdownJob
             _state.value = CrashAlertState.Countdown(totalSeconds, isSimulation = isSimulation)
             val job = targetScope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    for (sec in totalSeconds downTo 1) {
-                        if (!updateStateIfCurrent(runId, CrashAlertState.Countdown(sec, isSimulation = isSimulation))) {
-                            return@launch
+                    val wakeLease = if (isSimulation) null else holdAwakeBestEffort(
+                        (deadlineMillis - clockMillis()).coerceAtLeast(0L) + SOS_DISPATCH_WAKE_BUDGET_MILLIS
+                    )
+                    wakeLease.use {
+                        var lastTick: Int? = null
+                        while (true) {
+                            val remainingMillis = deadlineMillis - clockMillis()
+                            if (remainingMillis <= 0L) break
+                            val secondsRemaining = ((remainingMillis + 999L) / 1_000L).toInt()
+                            if (secondsRemaining != lastTick) {
+                                if (!updateStateIfCurrent(
+                                        runId, CrashAlertState.Countdown(secondsRemaining, isSimulation)
+                                    )
+                                ) return@launch
+                                if (lastTick == null || secondsRemaining % 5 == 0 || secondsRemaining <= 3) {
+                                    cuePlayer.play(Cue.FAILURE)
+                                }
+                                lastTick = secondsRemaining
+                            }
+                            val nextTickAt = deadlineMillis - (secondsRemaining - 1) * 1_000L
+                            delay(nextTickAt - clockMillis())
                         }
-                        if (sec == totalSeconds || sec % 5 == 0 || sec <= 3) {
-                            cuePlayer.play(Cue.FAILURE)
-                        }
-                        delay(1_000L)
-                    }
+                        ensureActive()
 
-                    if (isSimulation) {
-                        Log.i("Simulated crash countdown finished (no SMS sent)")
-                        if (!updateStateIfCurrent(runId, CrashAlertState.SosSent(isSimulation = true))) {
-                            return@launch
-                        }
-                        cuePlayer.play(Cue.SUCCESS)
-                    } else {
-                        val phone = settings.emergencyContactPhone.trim()
-                        if (phone.isEmpty()) {
-                            Log.w("Crash countdown expired with no emergency phone configured")
-                            if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) {
+                        if (isSimulation) {
+                            Log.i("Simulated crash countdown finished (no SMS sent)")
+                            if (!updateStateIfCurrent(runId, CrashAlertState.SosSent(isSimulation = true))) {
                                 return@launch
                             }
-                            cuePlayer.play(Cue.FAILURE)
+                            cuePlayer.play(Cue.SUCCESS)
                         } else {
-                            val pos = resolvePositionBestEffort()
-                            val sms = EmergencySmsFormatter.format(
-                                latitude = pos?.first,
-                                longitude = pos?.second,
-                                vehicleName = currentVehicleName(),
-                            )
-                            val sent = smsSender.send(
-                                phone,
-                                sms,
-                                tryCommit = { tryCommitSos(runId) },
-                                onDispatchRejected = { rollbackSosCommit(runId) },
-                            )
-                            if (sent) {
-                                if (!updateStateIfCurrent(runId, CrashAlertState.SosSent())) return@launch
-                                Log.w("Emergency SOS SMS dispatched")
-                                cuePlayer.play(Cue.SUCCESS)
-                            } else {
-                                if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) return@launch
-                                Log.e("Emergency SOS SMS failed")
+                            val phone = settings.emergencyContactPhone.trim()
+                            if (phone.isEmpty()) {
+                                Log.w("Crash countdown expired with no emergency phone configured")
+                                if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) {
+                                    return@launch
+                                }
                                 cuePlayer.play(Cue.FAILURE)
+                            } else {
+                                val pos = resolvePositionBestEffort()
+                                val sms = EmergencySmsFormatter.format(
+                                    latitude = pos?.first,
+                                    longitude = pos?.second,
+                                    vehicleName = currentVehicleName(),
+                                )
+                                val sent = smsSender.send(
+                                    phone,
+                                    sms,
+                                    tryCommit = { tryCommitSos(runId) },
+                                    onDispatchRejected = { rollbackSosCommit(runId) },
+                                )
+                                if (sent) {
+                                    if (!updateStateIfCurrent(runId, CrashAlertState.SosSent())) return@launch
+                                    Log.w("Emergency SOS SMS dispatched")
+                                    cuePlayer.play(Cue.SUCCESS)
+                                } else {
+                                    if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) return@launch
+                                    Log.e("Emergency SOS SMS failed")
+                                    cuePlayer.play(Cue.FAILURE)
+                                }
                             }
                         }
                     }
@@ -241,6 +261,15 @@ class CrashAlertController(
         }
     }
 
+    private fun holdAwakeBestEffort(timeoutMillis: Long): AutoCloseable? = try {
+        holdAwake(timeoutMillis)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        Log.w(e, "Crash SOS wake lock failed; continuing the countdown without it")
+        null
+    }
+
     private suspend fun resolvePositionBestEffort(): Pair<Double, Double>? = try {
         withTimeoutOrNull(LOCATION_LOOKUP_TIMEOUT_MILLIS) {
             lastKnownPosition()
@@ -253,6 +282,8 @@ class CrashAlertController(
     }
 
     companion object {
+        // Covers the 3 s position lookup, 10 s SMS result wait and dispatch overhead.
+        private const val SOS_DISPATCH_WAKE_BUDGET_MILLIS = 15_000L
         const val DEFAULT_RESULT_DISPLAY_MILLIS = 5_000L
         const val LOCATION_LOOKUP_TIMEOUT_MILLIS = 3_000L
         const val DEFAULT_POST_SOS_COOLDOWN_MILLIS = 60_000L

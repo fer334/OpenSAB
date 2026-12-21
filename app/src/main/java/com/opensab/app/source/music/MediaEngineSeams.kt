@@ -15,6 +15,7 @@ import android.support.v4.media.session.MediaControllerCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import com.opensab.logging.Log
+import kotlinx.coroutines.CancellationException
 
 interface WakeLockSeam {
     val isHeld: Boolean
@@ -22,22 +23,26 @@ interface WakeLockSeam {
     fun release()
 }
 
-class AndroidWakeLockSeam(context: Context) : WakeLockSeam {
-    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    private val wakeLock: PowerManager.WakeLock? = powerManager?.newWakeLock(
-        PowerManager.PARTIAL_WAKE_LOCK,
-        "OpenSAB:HeadlessMediaWakeLock"
-    )?.apply {
-        setReferenceCounted(false) // Allows extending timeout without nested lock counts
-    }
+/** Makes [platformLock] best effort: failures are logged, and only cancellation reaches the caller. */
+class AndroidWakeLockSeam internal constructor(
+    private val platformLock: WakeLockSeam?,
+) : WakeLockSeam {
+    constructor(
+        context: Context,
+        tag: String = "OpenSAB:HeadlessMediaWakeLock",
+    ) : this(PlatformWakeLock.create(context, tag))
 
     override val isHeld: Boolean
-        get() = wakeLock?.isHeld == true
+        get() = platformLock?.isHeld == true
 
     override fun acquire(timeoutMs: Long) {
         try {
-            wakeLock?.acquire(timeoutMs)
+            platformLock?.acquire(timeoutMs)
             Log.d("WakeLock acquired for ${timeoutMs}ms")
+        } catch (ce: CancellationException) {
+            // The caller never gets to release a lock whose acquisition was cancelled
+            release()
+            throw ce
         } catch (t: Throwable) {
             Log.w(t, "Error acquiring WakeLock")
         }
@@ -46,12 +51,34 @@ class AndroidWakeLockSeam(context: Context) : WakeLockSeam {
     override fun release() {
         try {
             // Safe release against WakeLock under-locked
-            if (wakeLock?.isHeld == true) {
-                wakeLock.release()
+            if (platformLock?.isHeld == true) {
+                platformLock.release()
                 Log.d("WakeLock released deterministically")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: RuntimeException) {
             Log.w(e, "Safe release: WakeLock was not held or already expired")
+        }
+    }
+}
+
+/** The bare platform wake lock; [AndroidWakeLockSeam] handles its failures. */
+private class PlatformWakeLock(private val wakeLock: PowerManager.WakeLock) : WakeLockSeam {
+    override val isHeld: Boolean
+        get() = wakeLock.isHeld
+
+    override fun acquire(timeoutMs: Long) = wakeLock.acquire(timeoutMs)
+
+    override fun release() = wakeLock.release()
+
+    companion object {
+        fun create(context: Context, tag: String): PlatformWakeLock? {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            return powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)?.let { wakeLock ->
+                wakeLock.setReferenceCounted(false) // Allows extending timeout without nested lock counts
+                PlatformWakeLock(wakeLock)
+            }
         }
     }
 }

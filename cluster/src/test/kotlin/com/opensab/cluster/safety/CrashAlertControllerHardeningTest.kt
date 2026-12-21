@@ -7,14 +7,20 @@ import com.opensab.domain.message.SmsSender
 import com.opensab.domain.safety.CrashAlertSettings
 import com.opensab.sab.protocol.assignment.FunctionId
 import com.opensab.sab.protocol.projection.IconId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -108,7 +114,7 @@ class CrashAlertControllerHardeningTest {
             currentSettings = { settings },
             resultDisplayMillis = 1_000L,
             postSosCooldownMillis = 60_000L,
-            clockMillis = { nowMillis },
+            clockMillis = { testScheduler.currentTime + nowMillis },
         )
         controller.attach(backgroundScope)
 
@@ -131,7 +137,7 @@ class CrashAlertControllerHardeningTest {
         assertEquals(CrashAlertState.Countdown(15, isSimulation = true), controller.state.value)
         controller.cancel(playCue = false)
 
-        nowMillis += 30_000L
+        nowMillis += 29_000L
         controller.startCountdown(isSimulation = false)
         runCurrent()
         assertEquals(CrashAlertState.Countdown(15, isSimulation = false), controller.state.value)
@@ -155,7 +161,7 @@ class CrashAlertControllerHardeningTest {
             currentSettings = { settings },
             resultDisplayMillis = 1_000L,
             postSosCooldownMillis = 60_000L,
-            clockMillis = { nowMillis },
+            clockMillis = { testScheduler.currentTime + nowMillis },
         )
         controller.attach(backgroundScope)
 
@@ -348,7 +354,7 @@ class CrashAlertControllerHardeningTest {
             currentSettings = { settings },
             resultDisplayMillis = 1_000L,
             postSosCooldownMillis = 60_000L,
-            clockMillis = { nowMillis },
+            clockMillis = { testScheduler.currentTime + nowMillis },
         )
         controller.attach(backgroundScope)
         controller.startCountdown(isSimulation = false)
@@ -360,6 +366,188 @@ class CrashAlertControllerHardeningTest {
         controller.attach(backgroundScope)
         controller.startCountdown(isSimulation = false)
         runCurrent()
+        assertEquals(CrashAlertState.Idle, controller.state.value)
+    }
+
+    @Test
+    fun expiresOnTheFirstTickAfterSleepingPastTheDeadline() = runTest {
+        val sms = RecordingSmsSender()
+        var sleepMillis = 0L
+        val controller = CrashAlertController(
+            smsSender = sms,
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime + sleepMillis },
+            currentSettings = { settings },
+        )
+        controller.attach(backgroundScope)
+        controller.startCountdown()
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals(CrashAlertState.Countdown(11), controller.state.value)
+
+        sleepMillis = 12_000
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1, sms.sent.size)
+        assertEquals(CrashAlertState.SosSent(), controller.state.value)
+    }
+
+    @Test
+    fun cancellingAfterTheClockJumpsPreventsSending() = runTest {
+        val sms = RecordingSmsSender()
+        var sleepMillis = 0L
+        var held = false
+        val controller = CrashAlertController(
+            smsSender = sms,
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime + sleepMillis },
+            currentSettings = { settings },
+            holdAwake = { timeout ->
+                assertEquals(30_000L, timeout)
+                held = true
+                AutoCloseable { held = false }
+            },
+        )
+        controller.attach(backgroundScope)
+        controller.startCountdown()
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertTrue(held)
+        sleepMillis = 12_000
+        assertTrue(controller.cancel())
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(CrashAlertState.Idle, controller.state.value)
+        assertEquals(0, sms.sent.size)
+        assertFalse(held)
+    }
+
+    @Test
+    fun wakeLockIsHeldThroughDispatchAndReleasedAfterSuccess() = runTest {
+        var held = false
+        var heldDuringSend = false
+        val controller = CrashAlertController(
+            smsSender = object : SmsSender {
+                override suspend fun send(recipientNumber: String, text: String): Boolean {
+                    heldDuringSend = held
+                    return true
+                }
+            },
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime },
+            currentSettings = { settings },
+            holdAwake = {
+                held = true
+                AutoCloseable { held = false }
+            },
+        )
+        controller.attach(backgroundScope)
+        controller.startCountdown()
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertTrue(heldDuringSend)
+        assertEquals(CrashAlertState.SosSent(), controller.state.value)
+        assertFalse(held)
+    }
+
+    @Test
+    fun wakeLockIsReleasedWhenDispatchThrows() = runTest {
+        var held = false
+        var heldDuringSend = false
+        val failure = IllegalStateException("SMS stack crashed")
+        var uncaught: Throwable? = null
+        val controller = CrashAlertController(
+            smsSender = object : SmsSender {
+                override suspend fun send(recipientNumber: String, text: String): Boolean {
+                    heldDuringSend = held
+                    throw failure
+                }
+            },
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime },
+            currentSettings = { settings },
+            holdAwake = {
+                held = true
+                AutoCloseable { held = false }
+            },
+        )
+        val sessionScope = CoroutineScope(
+            StandardTestDispatcher(testScheduler) + SupervisorJob() +
+                CoroutineExceptionHandler { _, error -> uncaught = error }
+        )
+        controller.attach(sessionScope)
+        controller.startCountdown()
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertTrue(heldDuringSend)
+        assertEquals(failure.message, uncaught?.message)
+        assertFalse(held)
+        assertEquals(CrashAlertState.Idle, controller.state.value)
+    }
+
+    @Test
+    fun simulationNeverTakesTheWakeLock() = runTest {
+        var acquisitions = 0
+        val controller = CrashAlertController(
+            smsSender = RecordingSmsSender(),
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime },
+            currentSettings = { settings },
+            holdAwake = {
+                acquisitions++
+                null
+            },
+        )
+        controller.attach(backgroundScope)
+        controller.startCountdown(isSimulation = true)
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertEquals(CrashAlertState.SosSent(isSimulation = true), controller.state.value)
+        assertEquals(0, acquisitions)
+    }
+
+    @Test
+    fun wakeLockFailureStillDispatchesSos() = runTest {
+        val sms = RecordingSmsSender()
+        val controller = CrashAlertController(
+            smsSender = sms,
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime },
+            currentSettings = { settings },
+            holdAwake = { throw SecurityException("WAKE_LOCK denied") },
+        )
+        val sessionScope = CoroutineScope(
+            StandardTestDispatcher(testScheduler) + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }
+        )
+        controller.attach(sessionScope)
+        controller.startCountdown()
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertEquals(listOf(settings.emergencyContactPhone), sms.sent)
+        assertEquals(CrashAlertState.SosSent(), controller.state.value)
+        controller.detach()
+    }
+
+    @Test
+    fun cancellationWhileTakingTheWakeLockStopsTheCountdown() = runTest {
+        val sms = RecordingSmsSender()
+        val controller = CrashAlertController(
+            smsSender = sms,
+            cuePlayer = silentCues,
+            clockMillis = { testScheduler.currentTime },
+            currentSettings = { settings },
+            holdAwake = { throw CancellationException("Session closed") },
+        )
+        controller.attach(backgroundScope)
+        controller.startCountdown()
+        advanceTimeBy(15_000L)
+        runCurrent()
+
+        assertEquals(emptyList<String>(), sms.sent)
         assertEquals(CrashAlertState.Idle, controller.state.value)
     }
 

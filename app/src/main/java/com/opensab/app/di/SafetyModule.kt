@@ -8,6 +8,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.opensab.app.source.music.AndroidWakeLockSeam
 import com.opensab.app.source.safety.AndroidAccelerometerSource
 import com.opensab.app.source.weather.AndroidLocationSource
 import com.opensab.cluster.safety.CrashAlertController
@@ -72,6 +73,11 @@ object SafetyModule {
             cuePlayer = cuePlayer,
             currentSettings = { latestSettings.value },
             clockMillis = SystemClock::elapsedRealtime,
+            holdAwake = { timeoutMillis ->
+                val wakeLock = AndroidWakeLockSeam(appContext, tag = "OpenSAB:CrashSos")
+                wakeLock.acquire(timeoutMillis)
+                AutoCloseable(wakeLock::release)
+            },
             lastKnownPosition = {
                 resolveSosPosition(
                     cachedFixes = { readCachedLocations(appContext) },
