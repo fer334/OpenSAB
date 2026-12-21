@@ -17,6 +17,9 @@ import com.opensab.sab.session.ble.GattLink
 import com.opensab.sab.session.ble.GattOp
 import com.opensab.sab.session.ble.GattOutcomes
 import com.opensab.sab.session.ble.GattStatus
+import com.opensab.sab.session.ble.GattCharacteristicInfo
+import com.opensab.sab.session.ble.GattInventorySnapshot
+import com.opensab.sab.session.ble.GattServiceInfo
 import com.opensab.sab.session.ble.GattTransport
 import com.opensab.sab.session.ble.LinkEvent
 import com.opensab.sab.session.ble.NotificationRouter
@@ -75,6 +78,30 @@ class AndroidGattTransport(
 
     @Volatile
     private var gatt: BluetoothGatt? = null
+
+    override fun gattInventorySnapshot(): GattInventorySnapshot? {
+        val services = gatt?.services ?: return null
+        return GattInventorySnapshot(
+            services = services.map { service ->
+                GattServiceInfo(
+                    uuid = service.uuid.toString(),
+                    instanceId = service.instanceId,
+                    type = service.type,
+                    includedServiceUuids = service.includedServices.map { it.uuid.toString() },
+                    characteristics = service.characteristics.map { characteristic ->
+                        GattCharacteristicInfo(
+                            uuid = characteristic.uuid.toString(),
+                            instanceId = characteristic.instanceId,
+                            properties = characteristic.properties,
+                            permissions = characteristic.permissions,
+                            descriptors = characteristic.descriptors.map { it.uuid.toString() }
+                        )
+                    }
+                )
+            },
+            negotiatedMtu = negotiatedMtu
+        )
+    }
 
     /**
      * Connects, negotiates the MTU and discovers services, leaving the transport ready for use.

@@ -14,6 +14,8 @@ sealed interface BleConnectionState {
 }
 
 interface GattTransport {
+    fun gattInventorySnapshot(): GattInventorySnapshot? = null
+
     val connectionState: StateFlow<BleConnectionState>
     val negotiatedMtu: Int
 

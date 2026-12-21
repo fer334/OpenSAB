@@ -19,7 +19,6 @@ import com.opensab.domain.message.HistoricMessage
 import com.opensab.domain.message.MessageNotificationBus
 import com.opensab.domain.nav.ArrowBits
 import com.opensab.domain.nav.ArrowRecognition
-import com.opensab.domain.nav.ArrowRecognizer
 import com.opensab.domain.nav.NavigationNotificationBus
 import com.opensab.domain.notifications.ListenedNotification
 import com.opensab.domain.notifications.NotificationAction
@@ -66,7 +65,7 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
             callBus = callBus,
             messageBus = messageBus,
             navigationBus = navigationBus,
-            arrows = ArrowRecognizer(arrowCatalog::references),
+            arrowReferences = arrowCatalog::references,
             interceptNavigation = { interceptGps.value },
             sendIntent = { it.send() },
             sendReply = ::sendReply
@@ -97,12 +96,12 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
             )
 
             is PostedOutcome.Navigation -> {
-                logUnknownArrow(outcome.arrow)
+                logUnknownArrow(listened.packageName, outcome.arrow)
                 logNavigation(listened.packageName, outcome)
             }
 
             is PostedOutcome.UnreadableNavigation -> {
-                logUnknownArrow(outcome.arrow)
+                logUnknownArrow(listened.packageName, outcome.arrow)
                 if (outcome.firstForKey) {
                     Log.w(
                         "Navigation notification unreadable, keeping the last maneuver: package=%s, key=[redacted]",
@@ -115,20 +114,24 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    private fun logUnknownArrow(arrow: ArrowRecognition) {
+    private fun logUnknownArrow(packageName: String, arrow: ArrowRecognition) {
         if (arrow is ArrowRecognition.Unknown) {
-            Log.w("Maps arrow unknown, nearest %s at %s bits:\n%s", arrow.nearest?.name, arrow.nearest?.distance, arrow.bits)
+            Log.w(
+                "%s arrow unknown, nearest %s at %s bits:\n%s",
+                MapsArrowCatalog.labelFor(packageName), arrow.nearest?.name, arrow.nearest?.distance, arrow.bits
+            )
         }
     }
 
     private fun logNavigation(pkg: String, outcome: PostedOutcome.Navigation) {
         val arrow = outcome.arrow
+        val label = MapsArrowCatalog.labelFor(pkg)
         val instruction = outcome.instruction
         Log.d("Parsed navigation maneuver from $pkg: ${instruction.maneuver}")
         if (arrow is ArrowRecognition.Known) {
-            Log.d("Maps arrow %s at %d bits read as %s", arrow.match.name, arrow.match.distance, instruction.maneuver)
+            Log.d("%s arrow %s at %d bits read as %s", label, arrow.match.name, arrow.match.distance, instruction.maneuver)
         } else {
-            Log.d("Maps arrow none read as %s", instruction.maneuver)
+            Log.d("%s arrow none read as %s", label, instruction.maneuver)
         }
     }
 
@@ -239,7 +242,7 @@ class OpenSabNotificationListenerService : NotificationListenerService() {
     private fun StatusBarNotification.drawArrow(): ArrowBits? = try {
         notification?.getLargeIcon()?.loadDrawable(this@OpenSabNotificationListenerService)?.let(arrowCatalog::arrowOf)
     } catch (e: Exception) {
-        Log.w(e, "Maps arrow could not be drawn")
+        Log.w(e, "%s arrow could not be drawn", MapsArrowCatalog.labelFor(packageName))
         null
     }
 

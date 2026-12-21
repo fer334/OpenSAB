@@ -1,0 +1,87 @@
+<resources>
+    <string name="app_name">OpenSAB Debug</string>
+    <string name="debug_cluster_lab_title">Cluster hardware lab</string>
+    <string name="debug_cluster_lab_subtitle">Run display probes and record the cluster response</string>
+
+    <!-- Garage notice -->
+    <string name="debug_lab_garage_notice_title">Garage use only</string>
+    <string name="debug_lab_garage_notice_body">Run this with the motorcycle stationary, the engine off and the battery in good condition. The lab takes over the cluster display until it finishes, and the rider keeps control by pressing STOP.</string>
+
+    <!-- Preflight checklist -->
+    <string name="debug_lab_preflight_title">Preflight checks</string>
+    <string name="debug_lab_preflight_connected">Cluster connected</string>
+    <string name="debug_lab_preflight_screen_granted">Screen confirmed by the cluster</string>
+    <string name="debug_lab_preflight_retry_idle">No screen request in progress</string>
+    <string name="debug_lab_preflight_clean_state">No page, popup or interruption active</string>
+    <string name="debug_lab_preflight_camera_permission">Camera permission granted</string>
+    <string name="debug_lab_preflight_camera_ready">Camera ready</string>
+    <string name="debug_lab_preflight_storage">Output folder writable</string>
+    <string name="debug_lab_preflight_ok">Ready</string>
+    <string name="debug_lab_preflight_blocked">Blocked</string>
+
+    <!-- Profile selector -->
+    <string name="debug_lab_profile_title">Profile</string>
+    <string name="debug_lab_profile_quick">Quick</string>
+    <string name="debug_lab_profile_quick_detail">%1$d transmissions, about %2$s</string>
+    <string name="debug_lab_profile_recommended">Recommended</string>
+    <string name="debug_lab_profile_recommended_detail">%1$d transmissions, about %2$s, full icon atlas</string>
+
+    <!-- Opt-in extensions -->
+    <string name="debug_lab_extensions_title">Optional extensions</string>
+    <string name="debug_lab_extensions_hint">Off by default. Each one adds transmissions to the run.</string>
+    <string name="debug_lab_ext_animation">Autonomous animation</string>
+    <string name="debug_lab_ext_limits_over">Text over the nominal limits</string>
+    <string name="debug_lab_ext_indicators_reserved">Reserved indicator bits</string>
+    <string name="debug_lab_ext_atlas_unknown">Unnamed icon atlas</string>
+    <string name="debug_lab_ext_colors_unassigned">Unassigned color indexes</string>
+    <string name="debug_lab_ext_actions_sample">Out-of-catalog action sample</string>
+    <string name="debug_lab_ext_cost">%1$d transmissions, about %2$s</string>
+
+    <!-- Cadence -->
+    <string name="debug_lab_cadence_title">Interval between transmissions</string>
+    <string name="debug_lab_cadence_option">%1$d ms</string>
+
+    <!-- Camera -->
+    <string name="debug_lab_camera_title">Camera</string>
+    <string name="debug_lab_camera_preview_description">Rear camera preview of the cluster</string>
+    <string name="debug_lab_camera_focus_hint">Tap the cluster to lock focus and exposure on it</string>
+    <string name="debug_lab_camera_focus_locked">Focus and exposure locked</string>
+    <string name="debug_lab_camera_focus_unlocked">Focus not locked</string>
+    <string name="debug_lab_camera_exposure_label">Exposure</string>
+    <string name="debug_lab_camera_exposure_value">%1$+.1f EV</string>
+    <string name="debug_lab_camera_exposure_unavailable">Exposure compensation is not available on this camera</string>
+    <string name="debug_lab_camera_unavailable">No rear camera available</string>
+
+    <!-- Buttons -->
+    <string name="debug_lab_button_start">START</string>
+    <string name="debug_lab_button_stop">STOP</string>
+    <string name="debug_lab_button_request_screen">REQUEST SCREEN</string>
+    <string name="debug_lab_button_share_summary">SHARE SUMMARY</string>
+    <string name="debug_lab_button_close">CLOSE</string>
+    <string name="debug_lab_button_grant_camera">GRANT CAMERA</string>
+
+    <!-- Status badges -->
+    <string name="debug_lab_status_idle">Idle</string>
+    <string name="debug_lab_status_preparing">Preparing</string>
+    <string name="debug_lab_status_recording">Recording</string>
+    <string name="debug_lab_status_running">Running</string>
+    <string name="debug_lab_status_finalizing">Closing video</string>
+    <string name="debug_lab_status_completed">Completed</string>
+    <string name="debug_lab_status_aborted">Aborted</string>
+    <string name="debug_lab_status_failed">Failed</string>
+    <string name="debug_lab_status_progress">%1$d of %2$d transmissions</string>
+    <string name="debug_lab_status_elapsed">%1$s elapsed</string>
+    <string name="debug_lab_status_suite">Suite: %1$s</string>
+
+    <!-- Run feedback -->
+    <string name="debug_lab_back_blocked">A run is active. Press STOP to end it first.</string>
+    <string name="debug_lab_abort_connection_lost">Run aborted: the cluster connection dropped.</string>
+    <string name="debug_lab_abort_interruption">Run aborted: a priority alert took over the cluster.</string>
+    <string name="debug_lab_abort_cluster_mode">Run aborted: the cluster left its projection mode.</string>
+    <string name="debug_lab_abort_video">Run aborted: the video recording stopped unexpectedly.</string>
+    <string name="debug_lab_abort_user">Run stopped.</string>
+    <string name="debug_lab_summary_title">Run summary</string>
+    <string name="debug_lab_summary_output">Saved in %1$s</string>
+    <string name="debug_lab_share_chooser_title">Share run summary</string>
+    <string name="debug_lab_share_failed">Could not prepare the summary archive.</string>
+</resources>

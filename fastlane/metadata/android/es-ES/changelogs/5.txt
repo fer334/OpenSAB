@@ -1,0 +1,5 @@
+- Guiado giro a giro de Organic Maps y CoMaps.
+- Mejoras de fiabilidad en eCall/SOS y webhooks locales de garaje.
+- Copia de seguridad del modelo de IA local.
+- Vuelta automática de música al menú raíz.
+- Aviso silencioso de actualización al acabar la ruta.

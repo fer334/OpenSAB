@@ -80,6 +80,8 @@ class DefaultPageProviderFactory(
     private val rootMenuEntries: StateFlow<List<RootMenuEntry>>,
     /** "Handlebar Volume Control"; the graph owns it. */
     private val handlebarVolumeControl: StateFlow<Boolean>,
+    /** "Return to menu automatically" on the music page, null for never; the graph owns it. */
+    private val musicAutoReturnTimeout: StateFlow<Duration?>,
     private val inboundCallMode: Flow<InboundCallMode>,
     private val inboundMessageMode: Flow<InboundMessageMode>,
     override val presentation: ClusterPresentation,
@@ -275,6 +277,7 @@ class DefaultPageProviderFactory(
             musicState = musicManager.currentState,
             copy = presentation.text,
             volumeControl = handlebarVolumeControl,
+            autoReturnTimeout = musicAutoReturnTimeout,
             musicManager = musicManager
         )
 

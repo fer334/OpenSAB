@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.opensab.app.source.update.ApkInstaller
 import com.opensab.app.source.update.AppUpdateController
+import com.opensab.app.source.update.AppUpdateNotifier
 import com.opensab.domain.settings.SettingsRepository
 import com.opensab.domain.update.AppUpdateState
 import com.opensab.sab.session.SabSessionState
@@ -31,6 +32,7 @@ class AppUpdateViewModel @Inject constructor(
     private val apkInstaller: ApkInstaller,
     private val settingsRepository: SettingsRepository,
     private val sabSessions: SabSessions,
+    private val updateNotifier: AppUpdateNotifier,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -73,8 +75,21 @@ class AppUpdateViewModel @Inject constructor(
     }
 
     fun openSheet() {
+        updateNotifier.cancelNotification()
         refreshInstallPermission()
         _uiState.update { it.copy(isSheetOpen = true) }
+    }
+
+    /**
+     * Opens the sheet from the update notice. After Android killed the process the controller
+     * starts empty, so it checks again instead of showing a sheet with no release in it.
+     */
+    fun openSheetFromNotification() {
+        openSheet()
+        when (controller.state.value) {
+            AppUpdateState.Idle, AppUpdateState.UpToDate, is AppUpdateState.Error -> controller.checkNow()
+            else -> Unit
+        }
     }
 
     fun closeSheet() {

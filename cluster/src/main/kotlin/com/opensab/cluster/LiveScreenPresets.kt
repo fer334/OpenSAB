@@ -138,9 +138,9 @@ object LiveScreenPresets {
         header: String,
         instruction: String,
         street: String,
-        maneuverIcon: IconId
+        maneuverIcon: IconId?
     ): ProjectionFrame.LiveScreen {
-        val contentIcon = if (street.isNotEmpty()) IconId.IC_NONE else maneuverIcon
+        val contentIcon = if (street.isNotEmpty()) IconId.IC_NONE else maneuverIcon ?: IconId.IC_NONE
         return ProjectionFrame.LiveScreen(
             requestId = requestId,
             headerBgColorId = ColorId.GREEN,

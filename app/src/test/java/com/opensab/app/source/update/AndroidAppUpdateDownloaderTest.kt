@@ -90,7 +90,7 @@ class AndroidAppUpdateDownloaderTest {
                 .code(200).message("OK").body(bytes.toResponseBody()).build()
         }.build()
         val result = AndroidAppUpdateDownloader(updatesDir, client)
-            .download(sampleRelease(sizeBytes = bytes.size.toLong()), { _, _ -> }, {})
+            .download(sampleRelease(sizeBytes = bytes.size.toLong(), sha256 = sha256Hex(bytes)), { _, _ -> }, {})
         assertEquals(AppUpdateError.InvalidApk, (result.exceptionOrNull() as? AppUpdateException)?.error)
         assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
     }
@@ -116,7 +116,13 @@ class AndroidAppUpdateDownloaderTest {
             withTimeout(2000) {
                 job.join()
                 assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
-                assertTrue(downloader.download(sampleRelease(sizeBytes = payload.size.toLong()), { _, _ -> }, {}).isSuccess)
+                assertTrue(
+                    downloader.download(
+                        sampleRelease(sizeBytes = payload.size.toLong(), sha256 = sha256Hex(payload)),
+                        { _, _ -> },
+                        {},
+                    ).isSuccess
+                )
             }
         }
     }
@@ -144,7 +150,7 @@ class AndroidAppUpdateDownloaderTest {
     private fun sampleRelease(
         version: AppVersion = AppVersion(1, 0, 3),
         sizeBytes: Long = 1024L,
-        sha256: String? = null,
+        sha256: String? = UNVERIFIABLE_SHA256,
         apkUrl: String = "${GitHubReleaseParser.ALLOWED_APK_URL_PREFIX}v1.0.3/OpenSAB-v1.0.3.apk",
     ) = AppReleaseInfo(
         tagName = version.tagName,
@@ -201,7 +207,7 @@ class AndroidAppUpdateDownloaderTest {
     @Test
     fun rejectsNonZipPayloadAndDeletesPartFile() = runBlocking {
         val badPayload = "<html>not an apk</html>".toByteArray()
-        val release = sampleRelease(sizeBytes = badPayload.size.toLong(), sha256 = null)
+        val release = sampleRelease(sizeBytes = badPayload.size.toLong(), sha256 = sha256Hex(badPayload))
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 Response.Builder()
@@ -246,6 +252,28 @@ class AndroidAppUpdateDownloaderTest {
         val err = result.exceptionOrNull() as AppUpdateException
         assertEquals(AppUpdateError.ChecksumMismatch, err.error)
         assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun missingSha256FailsClosedWithoutHittingNetwork() = runBlocking {
+        for (missing in listOf(null, "", "  ")) {
+            var called = false
+            val client = OkHttpClient.Builder()
+                .addInterceptor {
+                    called = true
+                    error("should not be called")
+                }
+                .build()
+
+            val result = AndroidAppUpdateDownloader(updatesDir, client)
+                .download(sampleRelease(sha256 = missing), onProgress = { _, _ -> }, onVerifying = {})
+
+            assertFalse(called)
+            val err = result.exceptionOrNull() as AppUpdateException
+            assertEquals(AppUpdateError.ChecksumMismatch, err.error)
+            assertEquals("Missing SHA-256 checksum", err.message)
+            assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
+        }
     }
 
     @Test
@@ -346,7 +374,7 @@ class AndroidAppUpdateDownloaderTest {
     @Test
     fun rejectsFakeZipWithOnlyMagicHeaderBytesAndDeletesPartFile() = runBlocking {
         val payload = fakeMagicOnlyPayload(2048)
-        val release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = null)
+        val release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = sha256Hex(payload))
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 Response.Builder()
@@ -371,7 +399,7 @@ class AndroidAppUpdateDownloaderTest {
     @Test
     fun rejectsValidZipMissingAndroidManifestAndDeletesPartFile() = runBlocking {
         val payload = validZipWithoutManifest()
-        val release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = null)
+        val release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = sha256Hex(payload))
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 Response.Builder()
@@ -396,7 +424,7 @@ class AndroidAppUpdateDownloaderTest {
     @Test
     fun rejectsTruncatedDownloadWhenByteCountLessThanReleaseSize() = runBlocking {
         val payload = validZipPayload(2048)
-        val release = sampleRelease(sizeBytes = payload.size.toLong() + 1024L, sha256 = null)
+        val release = sampleRelease(sizeBytes = payload.size.toLong() + 1024L)
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 Response.Builder()
@@ -442,7 +470,7 @@ class AndroidAppUpdateDownloaderTest {
         )
 
         val knownTooBig = downloader.download(
-            release = sampleRelease(sizeBytes = halfLimit, sha256 = null),
+            release = sampleRelease(sizeBytes = halfLimit),
             onProgress = { _, _ -> },
             onVerifying = {},
         )
@@ -451,7 +479,7 @@ class AndroidAppUpdateDownloaderTest {
         assertTrue(updatesDir.listFiles().orEmpty().isEmpty())
 
         val unknownTooBig = downloader.download(
-            release = sampleRelease(sizeBytes = 0L, sha256 = null),
+            release = sampleRelease(sizeBytes = 0L),
             onProgress = { _, _ -> },
             onVerifying = {},
         )
@@ -489,7 +517,7 @@ class AndroidAppUpdateDownloaderTest {
         )
 
         val result = downloader.download(
-            release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = null),
+            release = sampleRelease(sizeBytes = payload.size.toLong(), sha256 = sha256Hex(payload)),
             onProgress = { _, _ -> },
             onVerifying = {},
         )
@@ -514,7 +542,7 @@ class AndroidAppUpdateDownloaderTest {
         )
 
         val result = downloader.download(
-            release = sampleRelease(sizeBytes = Long.MAX_VALUE, sha256 = null),
+            release = sampleRelease(sizeBytes = Long.MAX_VALUE),
             onProgress = { _, _ -> },
             onVerifying = {},
         )
@@ -601,5 +629,10 @@ class AndroidAppUpdateDownloaderTest {
 
         val retryResult = downloader.download(release, onProgress = { _, _ -> }, onVerifying = {})
         assertTrue("Retry download must succeed cleanly", retryResult.isSuccess)
+    }
+
+    private companion object {
+        /** Well-formed digest that matches no payload: for cases that must fail before it is checked. */
+        val UNVERIFIABLE_SHA256 = "f".repeat(64)
     }
 }

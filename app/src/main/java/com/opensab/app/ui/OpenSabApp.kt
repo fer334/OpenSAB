@@ -95,6 +95,11 @@ import com.opensab.app.ui.update.AppUpdateSheet
 import com.opensab.app.ui.update.AppUpdateUiEvent
 import com.opensab.app.ui.update.AppUpdateViewModel
 import com.opensab.app.ui.update.shouldShowBanner
+import com.opensab.app.debug.ClusterLabLauncher
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 
 /**
  * Navigation 3 host. Every route resolves its own Hilt ViewModel and reacts to its own one-off
@@ -102,7 +107,13 @@ import com.opensab.app.ui.update.shouldShowBanner
  * screen was handed.
  */
 @Composable
-fun OpenSabApp(modifier: Modifier = Modifier, openRideId: String? = null, onRideOpened: () -> Unit = {}) {
+fun OpenSabApp(
+    modifier: Modifier = Modifier,
+    openRideId: String? = null,
+    onRideOpened: () -> Unit = {},
+    openUpdateSheet: Boolean = false,
+    onUpdateSheetOpened: () -> Unit = {},
+) {
     val startViewModel: AppStartViewModel = hiltViewModel()
     val startRoute: AppRoute? by startViewModel.startRoute.collectAsStateWithLifecycle()
 
@@ -111,7 +122,14 @@ fun OpenSabApp(modifier: Modifier = Modifier, openRideId: String? = null, onRide
         // NavDisplay with Scan and correcting it once DataStore answers would flash the scan
         // screen on every first run.
         null -> Unit
-        else -> OpenSabNavigation(route = route, openRideId = openRideId, onRideOpened = onRideOpened, modifier = modifier)
+        else -> OpenSabNavigation(
+            route = route,
+            openRideId = openRideId,
+            onRideOpened = onRideOpened,
+            openUpdateSheet = openUpdateSheet,
+            onUpdateSheetOpened = onUpdateSheetOpened,
+            modifier = modifier,
+        )
     }
 }
 
@@ -121,7 +139,14 @@ fun OpenSabApp(modifier: Modifier = Modifier, openRideId: String? = null, onRide
  * through [TabNavigation.reduce]. The start route is decided once and never re-evaluated.
  */
 @Composable
-private fun OpenSabNavigation(route: AppRoute, openRideId: String?, onRideOpened: () -> Unit, modifier: Modifier = Modifier) {
+private fun OpenSabNavigation(
+    route: AppRoute,
+    openRideId: String?,
+    onRideOpened: () -> Unit,
+    openUpdateSheet: Boolean,
+    onUpdateSheetOpened: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     var tabs by rememberSaveable(stateSaver = TabsStateSaver) { mutableStateOf(TabNavigation.initial(route)) }
@@ -133,6 +158,13 @@ private fun OpenSabNavigation(route: AppRoute, openRideId: String?, onRideOpened
 
     LaunchedEffect(Unit) {
         updateViewModel.checkOnStartupIfEligible()
+    }
+    // The update notice opens the sheet over whatever tab is showing.
+    LaunchedEffect(openUpdateSheet) {
+        if (openUpdateSheet) {
+            updateViewModel.openSheetFromNotification()
+            onUpdateSheetOpened()
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         updateViewModel.refreshInstallPermission()
@@ -494,6 +526,12 @@ private fun OpenSabNavigation(route: AppRoute, openRideId: String?, onRideOpened
     }
 }
 
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface ClusterLabEntryPoint {
+    fun clusterLabLauncher(): ClusterLabLauncher
+}
+
 @Composable
 private fun SettingsRoute(
     dispatch: (TabAction) -> Unit,
@@ -521,7 +559,12 @@ private fun SettingsRoute(
         }
     }
 
+    val launcher = remember(context) {
+        EntryPointAccessors.fromApplication(context.applicationContext, ClusterLabEntryPoint::class.java)
+            .clusterLabLauncher()
+    }
     SettingsScreen(
+        clusterLabLauncher = launcher,
         state = state,
         onIntent = viewModel::sendIntent,
         modifier = Modifier.fillMaxSize(),

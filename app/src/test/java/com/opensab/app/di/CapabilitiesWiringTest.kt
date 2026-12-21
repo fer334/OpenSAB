@@ -6,6 +6,7 @@ import com.opensab.cluster.DefaultPageProviderFactory
 import com.opensab.cluster.PageVoice
 import com.opensab.cluster.allRootMenuEntries
 import com.opensab.cluster.mirror.ProjectionMirror
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.text.englishPresentation
 import com.opensab.domain.audio.NoAudioFocus
@@ -101,6 +102,7 @@ class CapabilitiesWiringTest {
         sentLinger = MutableStateFlow(2.seconds),
         rootMenuEntries = allRootMenuEntries(),
         handlebarVolumeControl = volumeControlOn,
+        musicAutoReturnTimeout = musicAutoReturnOff,
         inboundCallMode = FakeSettingsRepository().settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = FakeSettingsRepository().settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
         presentation = englishPresentation,
@@ -133,6 +135,7 @@ class CapabilitiesWiringTest {
                         override suspend fun send(recipientNumber: String, text: String) = true
                     },
                     cuePlayer = NoCuePlayer,
+                    clockMillis = { testScheduler.currentTime },
                     currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
                 )
             ),
@@ -188,6 +191,7 @@ class CapabilitiesWiringTest {
                         override suspend fun send(recipientNumber: String, text: String) = true
                     },
                     cuePlayer = NoCuePlayer,
+                    clockMillis = { testScheduler.currentTime },
                     currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
                 )
             ),

@@ -30,7 +30,15 @@ class AndroidSmsSender(
     private val context: Context
 ) : SmsSender {
 
-    override suspend fun send(recipientNumber: String, text: String): Boolean {
+    override suspend fun send(recipientNumber: String, text: String): Boolean =
+        send(recipientNumber, text, tryCommit = { true }, onDispatchRejected = {})
+
+    override suspend fun send(
+        recipientNumber: String,
+        text: String,
+        tryCommit: () -> Boolean,
+        onDispatchRejected: () -> Unit,
+    ): Boolean {
         if (recipientNumber.isBlank()) {
             Log.w("Cannot send SMS: blank recipient number")
             return false
@@ -107,6 +115,14 @@ class AndroidSmsSender(
                         completed.set(true)
                     }
 
+                    var committed = false
+                    fun canDispatch(): Boolean {
+                        committed = continuation.isActive && tryCommit()
+                        if (committed) return true
+                        if (completed.compareAndSet(false, true)) continuation.resume(false)
+                        return false
+                    }
+
                     try {
                         if (parts.size > 1) {
                             val sentIntents = ArrayList<PendingIntent>(parts.size)
@@ -120,6 +136,7 @@ class AndroidSmsSender(
                                     )
                                 )
                             }
+                            if (!canDispatch()) return@suspendCancellableCoroutine
                             smsManager.sendMultipartTextMessage(
                                 recipientNumber,
                                 null,
@@ -135,6 +152,7 @@ class AndroidSmsSender(
                                 Intent(action).setPackage(context.packageName),
                                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                             )
+                            if (!canDispatch()) return@suspendCancellableCoroutine
                             smsManager.sendTextMessage(
                                 recipientNumber,
                                 null,
@@ -143,7 +161,10 @@ class AndroidSmsSender(
                                 null
                             )
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: SecurityException) {
+                        if (committed) onDispatchRejected()
                         Log.w(e, "SEND_SMS permission not granted")
                         if (completed.compareAndSet(false, true)) {
                             if (continuation.isActive) {
@@ -151,6 +172,7 @@ class AndroidSmsSender(
                             }
                         }
                     } catch (e: Exception) {
+                        if (committed && e is IllegalArgumentException) onDispatchRejected()
                         Log.e(e, "Exception while initiating SMS send")
                         if (completed.compareAndSet(false, true)) {
                             if (continuation.isActive) {

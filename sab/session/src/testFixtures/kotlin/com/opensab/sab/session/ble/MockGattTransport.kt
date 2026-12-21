@@ -21,6 +21,9 @@ class MockGattTransport(
     private val _connectionState = MutableStateFlow<BleConnectionState>(BleConnectionState.Disconnected)
     override val connectionState: StateFlow<BleConnectionState> = _connectionState.asStateFlow()
 
+    var inventorySnapshot: GattInventorySnapshot? = null
+    override fun gattInventorySnapshot(): GattInventorySnapshot? = inventorySnapshot
+
     private var _negotiatedMtu: Int = 23
     override val negotiatedMtu: Int get() = _negotiatedMtu
 

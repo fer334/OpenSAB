@@ -739,6 +739,7 @@ class SettingsViewModelTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            clockMillis = { 0L },
             currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
         ),
         garageWebhookClient: com.opensab.domain.garage.GarageWebhookClient = com.opensab.domain.garage.GarageWebhookClient { _, _ ->
@@ -764,6 +765,7 @@ class SettingsViewModelTest {
             settingsRepository = settingsRepository,
             installedVersion = com.opensab.domain.update.AppVersion(1, 0, 2),
             scope = backgroundScope,
+            store = com.opensab.domain.update.FakeAppUpdateStore(),
         ),
     ): SettingsViewModel {
         val reader = FakeJournalReader(usage)
@@ -889,6 +891,7 @@ class SettingsViewModelTest {
                 }
             },
             cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
         )
         val viewModel = createViewModel(crashAlertController = controller)
@@ -1195,6 +1198,7 @@ class SettingsViewModelTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = com.opensab.domain.audio.NoCuePlayer,
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
         )
         controller.attach(backgroundScope)

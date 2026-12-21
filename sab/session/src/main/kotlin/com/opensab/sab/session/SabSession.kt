@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -31,6 +32,10 @@ import kotlin.time.Duration.Companion.seconds
  * needs no lock — the logical thread can still hop physical threads between suspensions. [close]
  * runs the actions registered with [onClose], last registered first, on that same confined
  * dispatcher but under [NonCancellable], then cancels [scope] and waits for it to finish.
+ *
+ * Each close action is bounded by [closeActionTimeout] and the final wait for [scope] by
+ * [closeJoinTimeout]: [close] runs inside [SabSessionController]'s command loop, so a stalled BLE
+ * callback or a child that ignores cancellation must cost a logged warning, never a frozen owner.
  */
 class SabSession(
     val id: Long,
@@ -39,6 +44,8 @@ class SabSession(
     parent: CoroutineContext,
     private val stallThreshold: Duration?,
     private val onCloseRequested: (SabSession, CloseReason) -> Unit,
+    private val closeActionTimeout: Duration = DEFAULT_CLOSE_ACTION_TIMEOUT,
+    private val closeJoinTimeout: Duration = DEFAULT_CLOSE_JOIN_TIMEOUT,
 ) {
     private val confinedDispatcher: CoroutineDispatcher = confinedDispatcherOver(
         parent[ContinuationInterceptor] as? CoroutineDispatcher
@@ -117,7 +124,13 @@ class SabSession(
                     // Not runCatchingCancellable: nothing cancels this loop, so a CancellationException
                     // here is a withTimeout inside the action, and it must not skip the rest.
                     try {
-                        action()
+                        val finished = withTimeoutOrNull(closeActionTimeout) {
+                            action()
+                            true
+                        }
+                        if (finished == null) {
+                            Log.w("SabSession #%d close action %s timed out after %s", id, name, closeActionTimeout)
+                        }
                     } catch (failure: Exception) {
                         Log.w(failure, "SabSession #%d close action %s failed", id, name)
                     }
@@ -127,11 +140,17 @@ class SabSession(
             // cancelled caller must not be able to skip it.
             withContext(NonCancellable) {
                 scope.coroutineContext.job.cancel()
-                scope.coroutineContext.job.join()
+                withTimeoutOrNull(closeJoinTimeout) { scope.coroutineContext.job.join() }
+                    ?: Log.w("SabSession #%d scope did not finish; join timed out after %s", id, closeJoinTimeout)
             }
         } finally {
             Log.i("SabSession #%d closed in %d ms", id, System.currentTimeMillis() - start)
         }
+    }
+
+    companion object {
+        val DEFAULT_CLOSE_ACTION_TIMEOUT: Duration = 5.seconds
+        val DEFAULT_CLOSE_JOIN_TIMEOUT: Duration = 5.seconds
     }
 }
 

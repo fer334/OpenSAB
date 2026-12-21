@@ -46,6 +46,7 @@ class CrashAlertControllerTest {
         val controller = CrashAlertController(
             smsSender = smsSender,
             cuePlayer = recordingCues(cues),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = {
                 CrashAlertSettings(
                     enabled = true,
@@ -90,6 +91,7 @@ class CrashAlertControllerTest {
         val controller = CrashAlertController(
             smsSender = smsSender,
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
             resultDisplayMillis = 1_000L,
         )
@@ -115,6 +117,7 @@ class CrashAlertControllerTest {
         val controller = CrashAlertController(
             smsSender = smsSender,
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
         )
         controller.attach(backgroundScope)
@@ -144,6 +147,7 @@ class CrashAlertControllerTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
         )
         val uiScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
@@ -170,6 +174,7 @@ class CrashAlertControllerTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
         )
         val cancelledOverride = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).apply { cancel() }
@@ -195,6 +200,7 @@ class CrashAlertControllerTest {
                 }
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
             lastKnownPosition = { throw IllegalStateException("Location provider unavailable") },
             resultDisplayMillis = 1_000L,
@@ -221,6 +227,7 @@ class CrashAlertControllerTest {
                 }
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
             lastKnownPosition = {
                 delay(60_000L)
@@ -250,6 +257,7 @@ class CrashAlertControllerTest {
                     override suspend fun send(recipientNumber: String, text: String) = true
                 },
                 cuePlayer = recordingCues(mutableListOf()),
+                clockMillis = { testScheduler.currentTime },
                 currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
             )
             controller.attach(backgroundScope)
@@ -276,6 +284,7 @@ class CrashAlertControllerTest {
                 }
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = {
                 CrashAlertSettings(
                     enabled = true,
@@ -318,6 +327,7 @@ class CrashAlertControllerTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = {
                 CrashAlertSettings(
                     enabled = true,
@@ -346,6 +356,7 @@ class CrashAlertControllerTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = recordingCues(mutableListOf()),
+            clockMillis = { testScheduler.currentTime },
             currentSettings = {
                 CrashAlertSettings(
                     enabled = true,

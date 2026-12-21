@@ -54,6 +54,8 @@ class SabSessionTest {
         parent: kotlin.coroutines.CoroutineContext = Dispatchers.Default,
         stallThreshold: kotlin.time.Duration? = null,
         onCloseRequested: (SabSession, CloseReason) -> Unit = { _, _ -> },
+        closeActionTimeout: kotlin.time.Duration = SabSession.DEFAULT_CLOSE_ACTION_TIMEOUT,
+        closeJoinTimeout: kotlin.time.Duration = SabSession.DEFAULT_CLOSE_JOIN_TIMEOUT,
     ) = SabSession(
         id = id,
         macAddress = "AA:BB:CC:DD:EE:FF",
@@ -61,6 +63,8 @@ class SabSessionTest {
         parent = parent,
         stallThreshold = stallThreshold,
         onCloseRequested = onCloseRequested,
+        closeActionTimeout = closeActionTimeout,
+        closeJoinTimeout = closeJoinTimeout,
     )
 
     /**
@@ -88,6 +92,13 @@ class SabSessionTest {
         first.join()
         second.join()
         maxInFlight.get()
+    }
+
+    /** Closes from a detached scope so a frozen close fails the test instead of hanging the suite. */
+    private suspend fun assertClosesWithin(session: SabSession, limit: kotlin.time.Duration) {
+        val closer = CoroutineScope(Dispatchers.Default).launch { session.close(CloseReason.DISCONNECT) }
+        val joined = kotlinx.coroutines.withTimeoutOrNull(limit) { closer.join() }
+        assertTrue("close() did not return within $limit", joined != null)
     }
 
     /**
@@ -176,6 +187,39 @@ class SabSessionTest {
             "expected a warning about the timed-out action, got: $recordedLines",
             recordedLines.any { it.contains("SabSession #8") && it.contains("slow") && it.contains("failed") }
         )
+    }
+
+    @Test
+    fun `a hung close action is abandoned after its timeout and the ones after it still run`() = runBlocking {
+        val order = mutableListOf<String>()
+        val session = session(id = 12L, closeActionTimeout = 100.milliseconds)
+        val survivor = session.scope.launch { awaitCancellation() }
+        session.onClose("earlier") { order += "earlier" }
+        session.onClose("hung") { awaitCancellation() }
+
+        assertClosesWithin(session, 3.seconds)
+
+        assertEquals(listOf("earlier"), order)
+        assertTrue("the scope must still be cancelled", survivor.isCancelled)
+        assertTrue(
+            "expected a warning about the hung action, got: $recordedLines",
+            recordedLines.any { it.contains("SabSession #12") && it.contains("hung") && it.contains("timed out") }
+        )
+        assertTrue(recordedLines.any { it.contains("SabSession #12 closed in") })
+    }
+
+    @Test
+    fun `a scope child that never finishes cannot freeze close`() = runBlocking {
+        val session = session(id = 13L, closeJoinTimeout = 100.milliseconds)
+        session.scope.launch { withContext(NonCancellable) { awaitCancellation() } }
+
+        assertClosesWithin(session, 3.seconds)
+
+        assertTrue(
+            "expected a warning about the scope join, got: $recordedLines",
+            recordedLines.any { it.contains("SabSession #13") && it.contains("scope") && it.contains("timed out") }
+        )
+        assertTrue(recordedLines.any { it.contains("SabSession #13 closed in") })
     }
 
     @Test

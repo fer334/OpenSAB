@@ -5,6 +5,7 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.RSAKeyGenParameterSpec
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -59,7 +60,11 @@ object SabCrypto {
         return cipher.doFinal(plaintext)
     }
 
-    /** Tries PKCS7/PKCS5 padding first and falls back to NoPadding. */
+    /**
+     * Tries PKCS7/PKCS5 padding first and falls back to NoPadding only when the padding itself is
+     * invalid, which is how unpadded BTU answers arrive. Any other failure (misaligned length,
+     * provider or JVM errors) surfaces to the caller instead of being retried.
+     */
     fun aesDecryptLenient(key: ByteArray, ciphertext: ByteArray): ByteArray {
         require(key.size == 16) { "AES key must be 16 bytes, got ${key.size}" }
         val secretKey = SecretKeySpec(key, "AES")
@@ -67,7 +72,7 @@ object SabCrypto {
             val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
             cipher.init(Cipher.DECRYPT_MODE, secretKey)
             cipher.doFinal(ciphertext)
-        } catch (_: Throwable) {
+        } catch (_: BadPaddingException) {
             val cipher = Cipher.getInstance("AES/ECB/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, secretKey)
             cipher.doFinal(ciphertext)

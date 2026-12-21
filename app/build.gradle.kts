@@ -11,8 +11,8 @@ android {
     namespace = "com.opensab.app"
     defaultConfig {
         applicationId = "com.opensab"
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.1.1"
     }
 
     // No dependency metadata block in the APK: it is encrypted with a key only Google holds, so
@@ -37,6 +37,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
         release {
             signingConfigs.findByName("release")?.let { signingConfig = it }
             // R8 stays off: a release is the same bytecode that was verified on the bike.
@@ -104,6 +109,11 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
   // Tooling
+  debugImplementation(libs.androidx.camera.core)
+  debugImplementation(libs.androidx.camera.camera2)
+  debugImplementation(libs.androidx.camera.lifecycle)
+  debugImplementation(libs.androidx.camera.video)
+  debugImplementation(libs.androidx.camera.view)
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)

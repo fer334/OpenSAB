@@ -37,10 +37,12 @@ class CrashCountdownPageProvider(
 
     override val invalidations: Flow<Unit> = redrawOn(controller.state)
 
-    override fun render(requestId: Int): ProjectionFrame {
+    override fun render(requestId: Int): ProjectionFrame.LiveScreen {
         val current = controller.state.value
+        val sending = current is CrashAlertState.SosSending
         val (line1, line2) = when (current) {
             is CrashAlertState.Countdown -> cancelPromptLabel to "${current.secondsRemaining}s"
+            CrashAlertState.SosSending -> "Sending SOS" to ""
             is CrashAlertState.SosSent -> sosSentLabel to if (current.isSimulation) "Test" else "OK"
             CrashAlertState.SosFailed -> sosFailedLabel to ""
             CrashAlertState.Idle -> cancelPromptLabel to ""
@@ -52,11 +54,11 @@ class CrashCountdownPageProvider(
             headerText = headerLabel,
             headerTextColorId = ColorId.PURE_WHITE,
             bodyBgColorId = ColorId.NEGATIVE,
-            leftActionIconId = IconId.LIVE_ARROW_LEFT,
-            leftActionIconTintColorId = ColorId.PURE_BLACK,
-            leftActionContentIconId = IconId.LIVE_CANCEL_ONE_BUTTON,
-            leftActionContentIconTintColorId = ColorId.PURE_WHITE,
-            leftActionBgColorId = ColorId.GREY_DARK,
+            leftActionIconId = if (sending) IconId.IC_NONE else IconId.LIVE_ARROW_LEFT,
+            leftActionIconTintColorId = if (sending) null else ColorId.PURE_BLACK,
+            leftActionContentIconId = if (sending) null else IconId.LIVE_CANCEL_ONE_BUTTON,
+            leftActionContentIconTintColorId = if (sending) null else ColorId.PURE_WHITE,
+            leftActionBgColorId = if (sending) null else ColorId.GREY_DARK,
             rightActionIconId = IconId.IC_NONE,
             rightActionIconTintColorId = null,
             rightActionContentIconId = null,
@@ -72,24 +74,25 @@ class CrashCountdownPageProvider(
         )
     }
 
-    override fun mirror(): MirrorPage = mirrorPageOf(
-        pageName = name,
-        frame = render(MIRROR_REQUEST_ID),
-        actions = listOf(
-            MirrorAction(
-                token = MirrorActionToken.DISMISS,
-                functionId = FunctionId.SELECT,
-                slot = MirrorSlot.PRIMARY,
-                aliases = setOf(
-                    FunctionId.BACK, FunctionId.PREVIOUS, FunctionId.NEXT, FunctionId.MENU,
-                    FunctionId.VOLUME_UP, FunctionId.VOLUME_DOWN, FunctionId.VOLUME_MUTE,
+    override fun mirror(): MirrorPage {
+        val frame = render(MIRROR_REQUEST_ID)
+        return mirrorPageOf(
+            pageName = name,
+            frame = frame,
+            actions = if (frame.leftActionIconId == IconId.IC_NONE) emptyList() else listOf(
+                MirrorAction(
+                    token = MirrorActionToken.DISMISS,
+                    functionId = FunctionId.SELECT,
+                    slot = MirrorSlot.PRIMARY,
+                    aliases = setOf(
+                        FunctionId.BACK, FunctionId.PREVIOUS, FunctionId.NEXT, FunctionId.MENU,
+                        FunctionId.VOLUME_UP, FunctionId.VOLUME_DOWN, FunctionId.VOLUME_MUTE,
+                    ),
                 ),
             ),
-        ),
-    )
-
-    override fun onInput(functionId: FunctionId): NavigationAction {
-        controller.cancel(playCue = false)
-        return NavigationAction.Pop
+        )
     }
+
+    override fun onInput(functionId: FunctionId): NavigationAction =
+        if (controller.cancel(playCue = false)) NavigationAction.Pop else NavigationAction.None
 }

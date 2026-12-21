@@ -167,6 +167,26 @@ class SessionJournal(
         }
     }
 
+    override fun openSessionSnapshot(sessionId: Long): OpenJournalSnapshot? = synchronized(writeLock) {
+        if (recordingState != RecordingState.ENABLED) return null
+        val (session, source) = openFiles.entries.firstOrNull {
+            it.key.number.toLong() == sessionId && it.value.isFile
+        } ?: return null
+        OpenJournalSnapshot { dest -> saveSnapshot(session, source, dest) }
+    }
+
+    private fun saveSnapshot(session: OpenSession, source: File, dest: File): Boolean = synchronized(writeLock) {
+        if (recordingState != RecordingState.ENABLED || openFiles[session] !== source || !source.isFile) return false
+        try {
+            dest.parentFile?.mkdirs()
+            if (dest.canonicalFile == source.canonicalFile) return false
+            source.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+            true
+        } catch (_: java.io.IOException) {
+            false
+        }
+    }
+
     override fun close() = executor.shutdown()
 
     /** Holds [writeLock]. An entry any of whose writes failed counts once as dropped. */

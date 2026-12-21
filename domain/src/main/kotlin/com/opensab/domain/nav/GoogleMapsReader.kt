@@ -8,7 +8,8 @@ package com.opensab.domain.nav
  */
 object GoogleMapsReader : NavigationReader {
 
-    override val packageName: String = "com.google.android.apps.maps"
+    override val packageNames: Set<String> = setOf("com.google.android.apps.maps")
+    override val arrowDrawables: Set<String> get() = GoogleMapsArrows.byDrawable.keys
 
     private val DISTANCE_PREFIX = Regex("""^(\d[\d.,]*[\s\u00A0]?\p{L}+)\s·\s(.+)$""")
     private val ARRIVAL_TIME = Regex("""\d{1,2}[:.]\d{2}(\s?[AaPp]\.?\s?[Mm]\.?)?""")

@@ -46,7 +46,7 @@ body:
     attributes:
       label: OpenSAB version
       description: Shown in Settings, or in the name of the APK you installed.
-      placeholder: 1.1.0
+      placeholder: 1.1.1
     validations:
       required: true
   - type: dropdown

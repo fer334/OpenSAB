@@ -29,6 +29,9 @@ data class AppSettings(
     val handlebarVolumeControl: Boolean = true,
     val muteAction: MuteAction = MuteAction.PAUSE_MUSIC,
 
+    /** Stored as written; [MusicAutoReturn] normalizes it on read, never on write. */
+    val musicAutoReturnSeconds: Int = MusicAutoReturn.DEFAULT_SECONDS,
+
     /**
      * What the favourite player is told to play on a headless cold start.
      *

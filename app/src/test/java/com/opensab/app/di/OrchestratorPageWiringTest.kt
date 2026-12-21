@@ -17,6 +17,7 @@ import com.opensab.cluster.mirror.ProjectionMirror
 import com.opensab.cluster.music.MusicLoadingPageProvider
 import com.opensab.cluster.music.MusicPageProvider
 import com.opensab.cluster.music.VolumePageProvider
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.nav.NavMenuPageProvider
 import com.opensab.cluster.nav.NavigationPageProvider
@@ -133,6 +134,7 @@ class OrchestratorPageWiringTest {
             sentLinger = MutableStateFlow(2.seconds),
             rootMenuEntries = allRootMenuEntries(),
             handlebarVolumeControl = volumeControlOn,
+            musicAutoReturnTimeout = musicAutoReturnOff,
             inboundCallMode = settings.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
             inboundMessageMode = settings.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
             presentation = englishPresentation,
@@ -146,6 +148,7 @@ class OrchestratorPageWiringTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = NoCuePlayer,
+            clockMillis = { 0L },
             currentSettings = { com.opensab.domain.safety.CrashAlertSettings(countdownSeconds = 15) },
         ).apply { attach(scope) }
 

@@ -13,6 +13,7 @@ import com.opensab.cluster.StubPageProvider
 import com.opensab.cluster.allRootMenuEntries
 import com.opensab.cluster.mirror.ProjectionMirror
 import com.opensab.cluster.music.MusicPageProvider
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.rootmenu.RootMenuItem
 import com.opensab.cluster.rootmenu.RootMenuPageProvider
@@ -114,7 +115,7 @@ internal fun TestScope.sessionIntegrationRig(
                 entries = allRootMenuEntries(),
                 pageFactory = { item ->
                     if (item == RootMenuItem.MUSIC) {
-                        MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager = null)
+                        MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager = null)
                     } else {
                         StubPageProvider("stub", ProjectionFrame.RequestSabMode(1))
                     }
@@ -196,6 +197,7 @@ internal fun TestScope.sessionIntegrationRig(
                     override suspend fun send(recipientNumber: String, text: String) = true
                 },
                 cuePlayer = NoCuePlayer,
+                clockMillis = { 0L },
                 currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
             ),
             settings = kotlinx.coroutines.flow.flowOf(com.opensab.domain.safety.CrashAlertSettings()),

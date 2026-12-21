@@ -129,6 +129,29 @@ class BaseStateManager(
      */
     private var interruptingPage: PageProvider? = null
 
+    private var suspended = false
+    private var onPriorityInterrupt: (() -> Unit)? = null
+
+    fun isReadyForLab(): Boolean =
+        grant == ScreenGrant.CONFIRMED && interruptingPage == null &&
+            !popupManager.hasActiveOrPendingWork && stack.peek() !is WorkingPage
+
+    /** Call inside session.confined so the engine owns suspension and mount changes together. */
+    suspend fun setSuspended(suspended: Boolean, onPriorityInterrupt: (() -> Unit)? = null) {
+        this.onPriorityInterrupt = if (suspended) onPriorityInterrupt else null
+        this.suspended = suspended
+        popupManager.setSuspended(suspended)
+        if (suspended) {
+            detachFromMountedPage()
+        } else {
+            screenProjector.invalidateShownBase()
+            if (grant != ScreenGrant.NONE) {
+                if (!stack.hasRoot) stack.installRoot(rootPageFactory())
+                projectActivePage()
+            }
+        }
+    }
+
     fun start(inputDispatcher: InputDispatcher, scope: CoroutineScope) {
         stop()
         this.scope = scope
@@ -174,6 +197,8 @@ class BaseStateManager(
     }
 
     fun stop() {
+        suspended = false
+        onPriorityInterrupt = null
         modeJob?.cancel()
         modeJob = null
         eventJob?.cancel()
@@ -225,6 +250,7 @@ class BaseStateManager(
                 projectActivePage()
             }
         }
+        if (suspended && page != null) onPriorityInterrupt?.invoke()
     }
 
     private suspend fun withdrawInterrupt() {
@@ -268,6 +294,7 @@ class BaseStateManager(
 
     private suspend fun onGrantChanged(granted: ScreenGrant) {
         grant = granted
+        if (suspended) return
         if (granted == ScreenGrant.NONE) {
             Log.i("Cluster returned to HU_MODE: suspending frame emission")
             // The stack is not cleared, so coming back re-projects the same page and the mirror
@@ -302,6 +329,7 @@ class BaseStateManager(
     }
 
     private suspend fun onButtonPressed(functionId: com.opensab.sab.protocol.assignment.FunctionId) {
+        if (suspended) return
         if (grant == ScreenGrant.NONE) {
             return
         }
@@ -318,6 +346,7 @@ class BaseStateManager(
      * work of the mounted page.
      */
     private suspend fun apply(action: NavigationAction) {
+        if (suspended) return
         when (action) {
             is NavigationAction.Next -> {
                 stack.push(action.page)
@@ -358,6 +387,7 @@ class BaseStateManager(
     }
 
     private suspend fun projectActivePage() {
+        if (suspended) return
         val projectingOn = grant
         if (projectingOn == ScreenGrant.NONE) {
             return

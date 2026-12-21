@@ -22,19 +22,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 sealed interface CrashAlertState {
     data object Idle : CrashAlertState
     data class Countdown(val secondsRemaining: Int, val isSimulation: Boolean = false) : CrashAlertState
+    data object SosSending : CrashAlertState
     data class SosSent(val isSimulation: Boolean = false) : CrashAlertState
     data object SosFailed : CrashAlertState
 
     fun isSimulationState(): Boolean = when (this) {
         is Countdown -> isSimulation
         is SosSent -> isSimulation
-        Idle, SosFailed -> false
+        Idle, SosSending, SosFailed -> false
     }
 
     fun isRealAlertActive(): Boolean = when (this) {
         is Countdown -> !isSimulation
         is SosSent -> !isSimulation
-        SosFailed -> true
+        SosSending, SosFailed -> true
         Idle -> false
     }
 }
@@ -46,18 +47,32 @@ sealed interface CrashAlertState {
  * Any handlebar press cancels immediately via [cancel]; if the countdown reaches zero without
  * cancellation, dispatches the SOS SMS (unless [isSimulation] is true).
  *
- * All transitions of [scope], [countdownJob], [activeRunId], and [_state] are serialized under
- * [lock] because UI simulations run on the main thread while session monitoring runs on the
- * session dispatcher.
+ * All transitions of [scope], [countdownJob], [activeRunId], [lastRealSos] and [_state]
+ * are serialized under [lock] because UI simulations run on the main thread while session
+ * monitoring runs on the session dispatcher.
+ *
+ * [CrashAlertController] owns both acceptance of [cancel] and the SMS commitment decision.
+ * The sender requests commitment immediately before dispatch. Under [lock] the current run
+ * commits the cooldown and enters [CrashAlertState.SosSending], which a rider press cannot cancel.
+ *
+ * **Post-SOS cooldown:** once a real SOS SMS is committed, further real countdowns are ignored
+ * for [postSosCooldownMillis], measured with [clockMillis], a monotonic clock that includes
+ * deep sleep. This prevents repeated impacts from flooding the emergency contact. Simulations
+ * bypass the cooldown. The controller retains it across [detach] and Bluetooth reconnects,
+ * and clears it only when the sender reports a definitive rejection of that commitment.
  */
 class CrashAlertController(
     private val smsSender: SmsSender,
     private val cuePlayer: CuePlayer,
     private val currentSettings: () -> CrashAlertSettings,
+    private val clockMillis: () -> Long,
     private val lastKnownPosition: suspend () -> Pair<Double, Double>? = { null },
     private val currentVehicleName: () -> String? = { null },
     private val resultDisplayMillis: Long = DEFAULT_RESULT_DISPLAY_MILLIS,
+    private val postSosCooldownMillis: Long = DEFAULT_POST_SOS_COOLDOWN_MILLIS,
 ) {
+    private data class SosCommit(val runId: Long, val atMillis: Long)
+
     private val _state = MutableStateFlow<CrashAlertState>(CrashAlertState.Idle)
     val state: StateFlow<CrashAlertState> = _state.asStateFlow()
 
@@ -65,6 +80,7 @@ class CrashAlertController(
     private var activeRunId: Long = 0L
     private var scope: CoroutineScope? = null
     private var countdownJob: Job? = null
+    private var lastRealSos: SosCommit? = null
 
     fun attach(sessionScope: CoroutineScope) {
         synchronized(lock) {
@@ -97,6 +113,10 @@ class CrashAlertController(
             val canStart = currentState is CrashAlertState.Idle ||
                 (!isSimulation && currentState.isSimulationState())
             if (!canStart) return
+            if (!isSimulation && isInPostSosCooldownLocked()) {
+                Log.w("Ignoring crash alert: a real SOS was committed less than %dms ago", postSosCooldownMillis)
+                return
+            }
 
             val runId = ++activeRunId
             jobToCancel = countdownJob
@@ -134,18 +154,19 @@ class CrashAlertController(
                                 longitude = pos?.second,
                                 vehicleName = currentVehicleName(),
                             )
-                            val sent = smsSender.send(phone, sms)
+                            val sent = smsSender.send(
+                                phone,
+                                sms,
+                                tryCommit = { tryCommitSos(runId) },
+                                onDispatchRejected = { rollbackSosCommit(runId) },
+                            )
                             if (sent) {
+                                if (!updateStateIfCurrent(runId, CrashAlertState.SosSent())) return@launch
                                 Log.w("Emergency SOS SMS dispatched")
-                                if (!updateStateIfCurrent(runId, CrashAlertState.SosSent(isSimulation = false))) {
-                                    return@launch
-                                }
                                 cuePlayer.play(Cue.SUCCESS)
                             } else {
+                                if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) return@launch
                                 Log.e("Emergency SOS SMS failed")
-                                if (!updateStateIfCurrent(runId, CrashAlertState.SosFailed)) {
-                                    return@launch
-                                }
                                 cuePlayer.play(Cue.FAILURE)
                             }
                         }
@@ -168,22 +189,41 @@ class CrashAlertController(
         }
     }
 
-    fun cancel(playCue: Boolean = true, simulationOnly: Boolean = false) {
-        val jobToCancel = synchronized(lock) {
+    fun cancel(playCue: Boolean = true, simulationOnly: Boolean = false): Boolean {
+        val (jobToCancel, wasCountdown) = synchronized(lock) {
             val current = _state.value
-            if (current is CrashAlertState.Idle) return
-            if (simulationOnly && !current.isSimulationState()) return
+            if (current is CrashAlertState.Idle || current is CrashAlertState.SosSending) return false
+            if (simulationOnly && !current.isSimulationState()) return false
             ++activeRunId
             val job = countdownJob
             countdownJob = null
             _state.value = CrashAlertState.Idle
-            job
+            job to (current is CrashAlertState.Countdown)
         }
         jobToCancel?.cancel()
-        Log.i("Crash alert cancelled by rider")
-        if (playCue) {
-            cuePlayer.play(Cue.LEAVE)
+        if (wasCountdown) {
+            Log.i("Crash alert cancelled by rider")
+            if (playCue) cuePlayer.play(Cue.LEAVE)
         }
+        return true
+    }
+
+    private fun tryCommitSos(runId: Long): Boolean = synchronized(lock) {
+        if (activeRunId != runId || _state.value !is CrashAlertState.Countdown) return false
+        lastRealSos = SosCommit(runId, clockMillis())
+        _state.value = CrashAlertState.SosSending
+        true
+    }
+
+    private fun rollbackSosCommit(runId: Long) {
+        synchronized(lock) {
+            if (lastRealSos?.runId == runId) lastRealSos = null
+        }
+    }
+
+    private fun isInPostSosCooldownLocked(): Boolean {
+        val sentAt = lastRealSos?.atMillis ?: return false
+        return clockMillis() - sentAt < postSosCooldownMillis
     }
 
     private fun updateStateIfCurrent(runId: Long, next: CrashAlertState): Boolean = synchronized(lock) {
@@ -215,5 +255,6 @@ class CrashAlertController(
     companion object {
         const val DEFAULT_RESULT_DISPLAY_MILLIS = 5_000L
         const val LOCATION_LOOKUP_TIMEOUT_MILLIS = 3_000L
+        const val DEFAULT_POST_SOS_COOLDOWN_MILLIS = 60_000L
     }
 }

@@ -217,6 +217,10 @@
     <string name="settings_auto_pause_desc">Pauses playback automatically when the motorcycle disconnects</string>
     <string name="settings_handlebar_volume_title">Handlebar Volume Control</string>
     <string name="settings_handlebar_volume_desc">Allows handlebar volume buttons to adjust media stream volume</string>
+    <string name="settings_music_auto_return_title">Return to menu automatically</string>
+    <string name="settings_music_auto_return_desc">Leave the music screen and go back to the root menu after inactivity.</string>
+    <string name="settings_music_auto_return_off">Off</string>
+    <string name="settings_music_auto_return_option">%1$d s</string>
     <string name="settings_mute_action_title">Mute action</string>
     <string name="settings_mute_action_desc">Handlebar mute button behavior</string>
     <string name="settings_mute_action_pause_label">Pause music</string>
@@ -237,7 +241,7 @@
 
     <string name="settings_category_navigation">Navigation &amp; GPS (Turn-by-Turn)</string>
     <string name="settings_intercept_gps_title">Intercept GPS Notifications</string>
-    <string name="settings_intercept_gps_desc">Reads Google Maps turn-by-turn directions for the cluster</string>
+    <string name="settings_intercept_gps_desc">Reads turn-by-turn directions from Google Maps, Organic Maps, and CoMaps for the cluster</string>
 
     <string name="settings_category_messages">Messages</string>
     <string name="settings_inbound_messages_title">Incoming Messages</string>
@@ -981,6 +985,7 @@
     <string name="settings_safety_simulation_desc">Test the countdown and alert tones without sending any real SMS.</string>
     <string name="settings_safety_simulate_button">Simulate alert (no SMS)</string>
     <string name="settings_safety_cancel_countdown">Cancel simulated alert (%ds)</string>
+    <string name="settings_safety_sending_sos">Sending emergency SOS</string>
     <string name="settings_safety_cancel_real_countdown">Cancel emergency SOS (%ds)</string>
 
     <string name="settings_hub_garage_title">Garage &amp; webhooks</string>
@@ -1066,7 +1071,11 @@
     <string name="update_action_try_again">Try again</string>
 
     <string name="update_auto_check_title">Check automatically</string>
-    <string name="update_auto_check_desc">Checks GitHub Releases on startup when not connected to the bike</string>
+    <string name="update_auto_check_desc">Checks GitHub Releases when you open the app or after a ride disconnects, at most once a day and never while riding</string>
+    <string name="update_channel_name">App updates</string>
+    <string name="update_channel_desc">A silent notice when a new OpenSAB release is out</string>
+    <string name="update_notification_title">OpenSAB %1$s available</string>
+    <string name="update_notification_text">Tap to view release notes and update.</string>
 
     <string name="update_error_network">Could not reach GitHub. Check your internet connection and try again.</string>
     <string name="update_error_http">GitHub returned HTTP %d. Please try again later.</string>

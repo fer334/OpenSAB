@@ -15,7 +15,7 @@ interface ModelCatalogRepository {
  * Parses and validates the remote `manifest.json` describing the latest OpenSAB Assist model.
  *
  * Security & compatibility checks:
- * - Only HTTPS URLs under [AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX] are accepted.
+ * - Only HTTPS URLs accepted by [AiModelCatalog.isAllowedDownloadUrl] are accepted.
  * - SHA-256 digest must be 64 hex characters.
  * - Runtime version must fall within `[minRuntimeVersion, maxRuntimeVersion]` so an older APK
  *   never downloads a `.litertlm` built for a newer incompatible LiteRT-LM runtime.
@@ -62,7 +62,7 @@ object ModelManifestParser {
         if (!dto.fileName.endsWith(".litertlm")) return null
         if (dto.sizeBytes <= 0L) return null
         if (dto.minRamGb !in 2..32) return null
-        if (!dto.directDownloadUrl.startsWith(AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX)) return null
+        if (!AiModelCatalog.isAllowedDownloadUrl(dto.directDownloadUrl.trim())) return null
         if (!hex64.matches(dto.sha256)) return null
         if (dto.promptFormat != PromptFormat.ASSIST_V1.name) return null
         if (runtimeVersion !in dto.minRuntimeVersion..dto.maxRuntimeVersion) return null

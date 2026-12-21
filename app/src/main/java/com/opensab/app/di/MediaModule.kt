@@ -28,6 +28,7 @@ import com.opensab.domain.music.MediaSessionSource
 import com.opensab.domain.music.MusicManager
 import com.opensab.domain.music.MuteGatedVolumeSource
 import com.opensab.domain.music.VolumeSource
+import com.opensab.domain.settings.MusicAutoReturn
 import com.opensab.domain.settings.MuteAction
 import com.opensab.domain.settings.SettingsRepository
 import com.opensab.domain.settings.coldStartMediaIdFor
@@ -39,12 +40,14 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Qualifier
 import javax.inject.Singleton
+import kotlin.time.Duration
 
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
@@ -54,6 +57,11 @@ annotation class MuteActionSetting
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
 annotation class HandlebarVolumeControl
+
+/** "Return to menu automatically": how long the music page waits without a press, null for never. */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class MusicAutoReturnTimeout
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -152,6 +160,17 @@ object MediaModule {
     ): StateFlow<Boolean> = settingsRepository.settingsFlow
         .map { it.handlebarVolumeControl }
         .stateIn(applicationScope, SharingStarted.Eagerly, true)
+
+    @Provides
+    @Singleton
+    @MusicAutoReturnTimeout
+    fun provideMusicAutoReturnTimeout(
+        settingsRepository: SettingsRepository,
+        applicationScope: CoroutineScope
+    ): StateFlow<Duration?> = settingsRepository.settingsFlow
+        .map { MusicAutoReturn.durationOf(it.musicAutoReturnSeconds) }
+        .distinctUntilChanged()
+        .stateIn(applicationScope, SharingStarted.Eagerly, MusicAutoReturn.durationOf(MusicAutoReturn.DEFAULT_SECONDS))
 
     @Provides
     @Singleton

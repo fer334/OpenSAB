@@ -181,7 +181,8 @@ class RootMenuPageProvider(
         val preferredIcon = when (item) {
             RootMenuItem.NAVIGATION -> {
                 val instruction = navInstruction?.value
-                instruction?.maneuver?.toProjectionIconId() ?: item.iconId
+                if (instruction == null) item.iconId
+                else instruction.maneuver.toProjectionIconId() ?: IconId.ACTIVE_NAVIGATION
             }
             RootMenuItem.WEATHER -> {
                 // Falls back to NO_WEATHER, not the static feature icon, while the forecast is

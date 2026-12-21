@@ -128,6 +128,7 @@ class SessionParticipantsTest {
                         override suspend fun send(recipientNumber: String, text: String) = true
                     },
                     cuePlayer = NoCuePlayer,
+                    clockMillis = { 0L },
                     currentSettings = { com.opensab.domain.safety.CrashAlertSettings() },
                 ),
                 settings = kotlinx.coroutines.flow.flowOf(com.opensab.domain.safety.CrashAlertSettings()),

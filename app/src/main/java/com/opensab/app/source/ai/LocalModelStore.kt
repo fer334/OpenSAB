@@ -43,6 +43,12 @@ private data class StoredModelMeta(
  * staging files (`*.part`), and every candidate is validated for minimum size and either LiteRT-LM
  * (`LITERTLM`) or MediaPipe `.task` ZIP (`PK\x03\x04`) magic before atomically replacing the active
  * model and clearing any stale runtime weight cache.
+ *
+ * A promotion never deletes the working model before its replacement is in place: the current
+ * file is first moved aside to `<name>.bak`, the staged file is moved to its final name, and only
+ * then is the backup dropped. If that move fails the backup goes back where it was. A process
+ * death in between leaves the backup on disk, and the next start restores it when no valid model
+ * is active (or drops it when one is). [moveFile] performs every rename so tests can make one fail.
  */
 class LocalModelStore(
     private val directory: File,
@@ -50,6 +56,7 @@ class LocalModelStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val requireZipHeader: Boolean = true,
     private val cacheDirectory: File? = null,
+    private val moveFile: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
 ) {
     private val modelFile: File get() = File(directory, MODEL_FILE_NAME)
     private val liteRtLmFile: File get() = File(directory, MODEL_LITERTLM_FILE_NAME)
@@ -66,6 +73,7 @@ class LocalModelStore(
 
     init {
         cleanupOrphanPartFiles()
+        recoverOrphanBackups()
         migrateMisnamedLiteRtLmBundle()
         _state.value = readCurrentState()
     }
@@ -73,8 +81,7 @@ class LocalModelStore(
     fun currentGeneration(): Long = generationCounter.get()
 
     fun activeModelFile(): File? =
-        liteRtLmFile.takeIf { it.isFile && it.length() >= minValidBytes }
-            ?: modelFile.takeIf { it.isFile && it.length() >= minValidBytes }
+        liteRtLmFile.takeIf(::isUsableModel) ?: modelFile.takeIf(::isUsableModel)
 
     fun activeModelDescriptor(): ActiveModelDescriptor? {
         val file = activeModelFile() ?: return null
@@ -164,6 +171,7 @@ class LocalModelStore(
             cleanupOrphanPartFiles()
             clearRuntimeCache()
             metaFile.delete()
+            modelFiles().forEach { backupOf(it).delete() }
             val deletedTask = !modelFile.exists() || modelFile.delete()
             val deletedLiteRtLm = !liteRtLmFile.exists() || liteRtLmFile.delete()
             generationCounter.incrementAndGet()
@@ -177,7 +185,8 @@ class LocalModelStore(
         displayName: String,
         catalogId: String?,
     ): Result<File> {
-        var deletedExisting = false
+        val backups = mutableListOf<Pair<File, File>>()
+        var promoted = false
         return try {
             val size = staged.length()
             if (!staged.isFile || size < minValidBytes) {
@@ -189,21 +198,23 @@ class LocalModelStore(
                 return Result.failure(IllegalArgumentException("Invalid .task or .litertlm bundle header"))
             }
             val targetFile = if (isLiteRtLmHeader(staged)) liteRtLmFile else modelFile
-            for (existing in listOf(modelFile, liteRtLmFile)) {
-                if (existing.exists()) {
-                    if (!existing.delete()) {
-                        staged.delete()
-                        if (deletedExisting) _state.value = readCurrentState()
-                        return Result.failure(IOException("Could not replace existing model file"))
-                    }
-                    deletedExisting = true
+            for (existing in modelFiles()) {
+                if (!existing.exists()) continue
+                val backup = backupOf(existing)
+                if (isUsableModel(backup) && !isUsableModel(existing)) {
+                    if (!existing.delete()) throw IOException("Could not remove invalid model file")
+                    continue
                 }
+                if ((backup.exists() && !backup.delete()) || !moveFile(existing, backup)) {
+                    throw IOException("Could not back up existing model file")
+                }
+                backups += existing to backup
             }
-            if (!staged.renameTo(targetFile)) {
-                staged.delete()
-                if (deletedExisting) _state.value = readCurrentState()
-                return Result.failure(IOException("Could not finalize model file"))
+            if (!moveFile(staged, targetFile) || !isUsableModel(targetFile)) {
+                throw IOException("Could not finalize model file")
             }
+            promoted = true
+            modelFiles().forEach { backupOf(it).delete() }
             clearRuntimeCache()
             val cleanName = displayName.ifBlank { targetFile.name }
             val cleanCatalogId = catalogId?.trim()?.takeIf { it.isNotEmpty() }
@@ -211,11 +222,55 @@ class LocalModelStore(
             generationCounter.incrementAndGet()
             _state.value = AiModelState.Installed(cleanName, size)
             Result.success(targetFile)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            staged.delete()
-            if (deletedExisting) _state.value = readCurrentState()
             Result.failure(e)
+        } finally {
+            if (!promoted) {
+                staged.delete()
+                restoreBackups(backups)
+                _state.value = readCurrentState()
+            }
         }
+    }
+
+    private fun modelFiles(): List<File> = listOf(modelFile, liteRtLmFile)
+
+    private fun backupOf(file: File): File = File(directory, file.name + BACKUP_SUFFIX)
+
+    /** Puts every moved-aside model back under its original name, replacing anything left there. */
+    private fun restoreBackups(backups: List<Pair<File, File>>) {
+        for ((original, backup) in backups) {
+            restoreBackup(original, backup)
+        }
+    }
+
+    private fun restoreBackup(original: File, backup: File): Boolean = try {
+        isUsableModel(backup) &&
+            (!original.exists() || original.delete()) &&
+            moveFile(backup, original) &&
+            isUsableModel(original)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun recoverOrphanBackups() {
+        val orphans = modelFiles().map { it to backupOf(it) }.filter { (_, backup) -> backup.exists() }
+        if (orphans.isEmpty()) return
+        val hasUsableModel = activeModelFile() != null ||
+            orphans.any { (original, backup) -> restoreBackup(original, backup) }
+        orphans.forEach { (_, backup) ->
+            if (hasUsableModel || !isUsableModel(backup)) backup.delete()
+        }
+    }
+
+    private fun isUsableModel(file: File): Boolean = try {
+        file.isFile && file.length() >= minValidBytes && (!requireZipHeader || hasSupportedModelHeader(file))
+    } catch (_: IOException) {
+        false
     }
 
     private fun clearRuntimeCache() {
@@ -292,6 +347,7 @@ class LocalModelStore(
         const val LITERTLM_CACHE_DIR_NAME: String = "litertlm"
         const val META_FILE_NAME: String = "model.meta"
         const val DEFAULT_MIN_MODEL_BYTES: Long = 1024L * 1024L
+        private const val BACKUP_SUFFIX = ".bak"
         private const val COPY_BUFFER_SIZE = 64 * 1024
         private const val FREE_SPACE_MARGIN_BYTES = 64L * 1024L * 1024L
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)

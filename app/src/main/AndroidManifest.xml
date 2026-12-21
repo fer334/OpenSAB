@@ -169,8 +169,14 @@
         <package android:name="com.metareal.musify" />
         <package android:name="com.shadow.music" />
 
-        <!-- Navigation app OpenSAB can launch and read; also its drawings for the arrow catalog -->
+        <!-- Installed navigation apps that provide drawables for the arrow catalog -->
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="app.organicmaps" />
+        <package android:name="app.organicmaps.web" />
+        <package android:name="app.comaps" />
+        <package android:name="app.comaps.google" />
+        <package android:name="app.comaps.fdroid" />
+        <package android:name="app.comaps.huawei" />
 
         <!-- Schemes for turn-by-turn navigation launch -->
         <intent>

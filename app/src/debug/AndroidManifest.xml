@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
     <application>
         <!-- Headless cold start test harness (do not fire while connected to motorcycle):
-             adb shell am broadcast -p com.opensab -a com.opensab.debug.TRIGGER_PLAY -->
+             adb shell am broadcast -p com.opensab.debug -a com.opensab.debug.TRIGGER_PLAY -->
         <receiver
             android:name="com.opensab.app.source.music.MediaPlaybackDebugReceiver"
             android:exported="true"
@@ -17,7 +23,7 @@
         </receiver>
 
         <!-- Stores a paired vehicle without a motorcycle:
-             adb shell am broadcast -a com.opensab.debug.SEED_VEHICLE -p com.opensab -->
+             adb shell am broadcast -a com.opensab.debug.SEED_VEHICLE -p com.opensab.debug -->
         <receiver
             android:name="com.opensab.app.debug.DebugVehicleSeedReceiver"
             android:exported="true"
@@ -28,7 +34,7 @@
         </receiver>
 
         <!-- A voice search's launch without a motorcycle; see DebugNavLaunchReceiver:
-             adb shell am broadcast -p com.opensab -a com.opensab.debug.NAV_LAUNCH, with the string
+             adb shell am broadcast -p com.opensab.debug -a com.opensab.debug.NAV_LAUNCH, with the string
              extra "query" set to the destination -->
         <receiver
             android:name="com.opensab.app.debug.DebugNavLaunchReceiver"
@@ -40,12 +46,20 @@
             </intent-filter>
         </receiver>
 
-        <!-- adb shell am start -n com.opensab/com.opensab.app.debug.DebugGalleryActivity, with the
+        <!-- adb shell am start -n com.opensab.debug/com.opensab.app.debug.DebugGalleryActivity, with the
              string extra "screen" set to icons, cluster_question or profile_dialog -->
         <activity
             android:name="com.opensab.app.debug.DebugGalleryActivity"
             android:exported="true"
             android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.OpenSAB" />
+
+        <!-- Display probe runner that records the cluster with the rear camera; launched only from
+             inside the app, so it is not exported -->
+        <activity
+            android:name="com.opensab.app.debug.lab.ClusterLabActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.OpenSAB" />
     </application>
 

@@ -16,8 +16,14 @@ data class JournalUsage(val usedBytes: Long, val limitBytes: Long) {
 
 data class ExportRequest(val baseNames: List<String>, val includeDays: Boolean)
 
+/** A snapshot source bound to one open journal. Returns false once that journal is unavailable. */
+fun interface OpenJournalSnapshot {
+    fun saveTo(dest: File): Boolean
+}
+
 /** What the UI may ask. Every callback runs on the journal's executor thread. */
 interface JournalReader {
+    fun openSessionSnapshot(sessionId: Long): OpenJournalSnapshot? = null
     val usage: JournalUsage
     fun setUsageListener(listener: ((JournalUsage) -> Unit)?)
     fun listSessions(callback: (List<SessionListing>) -> Unit)

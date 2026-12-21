@@ -229,7 +229,8 @@ class PersistenceFormatCompatibilityTest {
             "ai.summarizeLongMessages",
             "ai.contextualQuickReplies",
             "ai.rideSummaries",
-            "autoCheckUpdates"
+            "autoCheckUpdates",
+            "musicAutoReturnSeconds"
         )
 
         /** Keys the fixture carries that the current adapter no longer writes. */

@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.interfaces.RSAPublicKey
 import javax.crypto.Cipher
+import javax.crypto.IllegalBlockSizeException
 import javax.crypto.spec.SecretKeySpec
 
 class SabCryptoTest {
@@ -64,6 +65,16 @@ class SabCryptoTest {
 
         val decrypted = SabCrypto.aesDecryptLenient(key, encrypted)
         assertArrayEquals(raw16, decrypted)
+    }
+
+    @Test(expected = IllegalBlockSizeException::class)
+    fun aesDecryptLenientSurfacesMisalignedCiphertextInsteadOfRetrying() {
+        SabCrypto.aesDecryptLenient(ByteArray(16), ByteArray(15))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aesDecryptLenientRejectsWrongKeySizeBeforeAnyCipherWork() {
+        SabCrypto.aesDecryptLenient(ByteArray(15), ByteArray(16))
     }
 
     private fun hex(s: String): ByteArray = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

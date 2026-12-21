@@ -5,6 +5,7 @@ import com.opensab.app.source.ride.AndroidDeviceState
 import com.opensab.app.ui.rides.CachedRideExports
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.opensab.app.source.ride.RideSavedNotifier
+import com.opensab.app.source.update.AppUpdateNotifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import android.content.Intent
@@ -69,12 +70,18 @@ class MainActivity : ComponentActivity() {
     /** A ride the saved-ride notice asked to open; cleared once the navigation has shown it. */
     private val rideToOpen = MutableStateFlow<String?>(null)
 
+    /** The update notice asked to open the update sheet; cleared once the sheet has been opened. */
+    private val openUpdateSheet = MutableStateFlow(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before super.onCreate: this is what swaps the launch theme for postSplashScreenTheme, and
         // it has to happen before the window is created to have anything to swap.
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) rideToOpen.value = intent?.getStringExtra(RideSavedNotifier.EXTRA_RIDE_ID)
+        if (savedInstanceState == null) {
+            rideToOpen.value = intent?.getStringExtra(RideSavedNotifier.EXTRA_RIDE_ID)
+            openUpdateSheet.value = intent?.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE, false) == true
+        }
 
         // The frame in which the start route is not known yet is left blank rather than filled
         // with a guess. The splash covers it: no NavDisplay is composed until DataStore has
@@ -151,7 +158,13 @@ class MainActivity : ComponentActivity() {
                     // takes the insets it needs, and decides which of them it wants to scroll
                     // content under.
                     val ride by rideToOpen.collectAsState()
-                    OpenSabApp(openRideId = ride, onRideOpened = { rideToOpen.value = null })
+                    val updateSheet by openUpdateSheet.collectAsState()
+                    OpenSabApp(
+                        openRideId = ride,
+                        onRideOpened = { rideToOpen.value = null },
+                        openUpdateSheet = updateSheet,
+                        onUpdateSheetOpened = { openUpdateSheet.value = false },
+                    )
                 }
             }
         }
@@ -160,6 +173,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(RideSavedNotifier.EXTRA_RIDE_ID)?.let { rideToOpen.value = it }
+        if (intent.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE, false)) openUpdateSheet.value = true
     }
 
     /**

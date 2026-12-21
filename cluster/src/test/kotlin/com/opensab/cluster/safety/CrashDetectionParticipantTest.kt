@@ -60,6 +60,7 @@ class CrashDetectionParticipantTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = NoCuePlayer,
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { settings.value },
         )
         val participant = CrashDetectionParticipant(
@@ -120,6 +121,7 @@ class CrashDetectionParticipantTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = NoCuePlayer,
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { settings.value },
         )
         val participant = CrashDetectionParticipant(
@@ -163,6 +165,7 @@ class CrashDetectionParticipantTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = NoCuePlayer,
+            clockMillis = { testScheduler.currentTime },
             currentSettings = { settings.value },
         )
         val participant = CrashDetectionParticipant(

@@ -5,7 +5,7 @@
 <li><b>Music:</b> what your player is playing, pause and skip, volume from the handlebar, for any player that exposes Android's media controls; optionally starts your music on connect and pauses on disconnect.</li>
 <li><b>Calls:</b> incoming calls with answer and decline; dial a starred contact or say a name.</li>
 <li><b>Messages:</b> new messages from common messaging apps announced, shown and read aloud; reply by voice or with a quick reply; write a new SMS from the handlebar.</li>
-<li><b>Navigation:</b> the next turn from Google Maps guidance, with its arrow and distance; start a route by saying the destination.</li>
+<li><b>Navigation:</b> turn arrows and distances from Google Maps, Organic Maps, and CoMaps. Say a destination to start a route in Google Maps.</li>
 <li><b>Weather:</b> current conditions and the next hours, from Open-Meteo.</li>
 <li><b>Voice and sound cues</b> through the helmet headset, so you know where you are without looking.</li>
 </ul>
@@ -22,6 +22,6 @@
 
 <p><b>Bikes:</b> tested on a Honda CB650R (2024) with its colour TFT cluster. Other Honda models with a BTU should work; reports from owners of other bikes are very welcome on the project's issue tracker.</p>
 
-<p><b>Why each permission:</b> nothing is required except Bluetooth; every other permission unlocks one feature and the app keeps working without it. Bluetooth finds and talks to the bike. Notification access reads the music player, calls, messages and Google Maps guidance. Contacts, phone and SMS let you call, text or send crash SOS messages. Microphone is for voice commands and dictation. Location is used for weather, local ride recording and optional garage geofences. "Display over other apps" lets music start from the pocket. Network access is used only for weather, map tiles, optional AI model downloads, optional webhooks and GitHub release checks.</p>
+<p><b>Why each permission:</b> nothing is required except Bluetooth; every other permission unlocks one feature and the app keeps working without it. Bluetooth finds and talks to the bike. Notification access reads the music player, calls, messages and guidance from Google Maps, Organic Maps, and CoMaps. Contacts, phone and SMS let you call, text or send crash SOS messages. Microphone is for voice commands and dictation. Location is used for weather, local ride recording and optional garage geofences. "Display over other apps" lets music start from the pocket. Network access is used only for weather, map tiles, optional AI model downloads, optional webhooks and GitHub release checks.</p>
 
 <p>OpenSAB is an independent project, not affiliated with or endorsed by Honda Motor Co., Ltd. "Honda" is a trademark of its owner, used here only to describe compatibility. Never interact with the phone while riding.</p>

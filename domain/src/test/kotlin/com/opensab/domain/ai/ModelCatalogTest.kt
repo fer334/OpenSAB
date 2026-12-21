@@ -57,4 +57,30 @@ class ModelCatalogTest {
         assertEquals(PromptFormat.ASSIST_V1, AiModelCatalog.promptFormatFor(assist.id))
         assertEquals(PromptFormat.ASSIST_V1, AiModelCatalog.promptFormatFor(null))
     }
+
+    @Test
+    fun allowedDownloadUrlAcceptsOnlyOfficialReleaseAssets() {
+        val prefix = AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX
+        assertTrue(AiModelCatalog.isAllowedDownloadUrl(AiModelCatalog.ASSIST_MODEL.directDownloadUrl!!))
+        assertTrue(AiModelCatalog.isAllowedDownloadUrl("${prefix}assist-model-v2/model.litertlm"))
+
+        val rejected = listOf(
+            "",
+            prefix,
+            "${prefix.replaceFirst("https://", "http://")}v1/model.litertlm",
+            "${prefix.replaceFirst("github.com/", "github.com.evil.example/")}v1/model.litertlm",
+            "https://evil.example/model.litertlm",
+            "https://github.com/someone/else/releases/download/v1/model.litertlm",
+            "${prefix}../../../evil/model.litertlm",
+            "${prefix}%2e%2e/%2e%2e/evil/model.litertlm",
+            "${prefix}%252e%252e/evil/model.litertlm",
+            "${prefix}v1/model.litertlm?redirect=https://evil.example",
+            "${prefix}v1/model.litertlm#frag",
+            "${prefix}v1/mo del.litertlm",
+            "${prefix}v1\\model.litertlm",
+        )
+        rejected.forEach { url ->
+            assertFalse("Expected rejection for '$url'", AiModelCatalog.isAllowedDownloadUrl(url))
+        }
+    }
 }

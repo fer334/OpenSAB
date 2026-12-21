@@ -210,6 +210,7 @@ object OrchestratorModule {
         @SentLinger sentLinger: StateFlow<Duration>,
         @RootMenuEntries rootMenuEntries: StateFlow<@JvmSuppressWildcards List<RootMenuEntry>>,
         @HandlebarVolumeControl handlebarVolumeControl: StateFlow<Boolean>,
+        @MusicAutoReturnTimeout musicAutoReturnTimeout: StateFlow<Duration?>,
         settingsRepository: SettingsRepository,
         messageAiCoordinator: MessageAiCoordinator,
         presentation: ClusterPresentation
@@ -233,6 +234,7 @@ object OrchestratorModule {
         sentLinger = sentLinger,
         rootMenuEntries = rootMenuEntries,
         handlebarVolumeControl = handlebarVolumeControl,
+        musicAutoReturnTimeout = musicAutoReturnTimeout,
         inboundCallMode = settingsRepository.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = settingsRepository.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
         presentation = presentation,

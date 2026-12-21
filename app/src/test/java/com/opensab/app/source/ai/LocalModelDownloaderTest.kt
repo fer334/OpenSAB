@@ -1,5 +1,6 @@
 package com.opensab.app.source.ai
 
+import com.opensab.domain.ai.AiModelCatalog
 import com.opensab.domain.ai.AiModelCatalogEntry
 import com.opensab.domain.ai.AiModelState
 import com.opensab.domain.ai.HardwareAiTier
@@ -54,7 +55,7 @@ class LocalModelDownloaderTest {
             minRamGb = 4,
             minTier = HardwareAiTier.LIGHT,
             license = "Apache 2.0",
-            directDownloadUrl = "https://models.example/test.task",
+            directDownloadUrl = "${AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX}test/test.task",
             sha256 = sha256Hex(payload),
             browserPageUrl = "https://models.example",
             promptFormat = PromptFormat.GENERIC_V1,
@@ -91,7 +92,7 @@ class LocalModelDownloaderTest {
             minRamGb = 4,
             minTier = HardwareAiTier.LIGHT,
             license = "Apache 2.0",
-            directDownloadUrl = "https://models.example/corrupt.task",
+            directDownloadUrl = "${AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX}test/corrupt.task",
             sha256 = "0".repeat(64),
             browserPageUrl = "https://models.example",
             promptFormat = PromptFormat.GENERIC_V1,
@@ -127,7 +128,7 @@ class LocalModelDownloaderTest {
             minRamGb = 4,
             minTier = HardwareAiTier.LIGHT,
             license = "Apache 2.0",
-            directDownloadUrl = "https://models.example/missing.task",
+            directDownloadUrl = "${AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX}test/missing.task",
             sha256 = "0".repeat(64),
             browserPageUrl = "https://models.example",
             promptFormat = PromptFormat.GENERIC_V1,
@@ -149,6 +150,117 @@ class LocalModelDownloaderTest {
 
         assertTrue(result.isFailure)
         assertEquals(ModelDownloadState.Failed("missing", "HTTP 404"), downloader.state.value)
+        assertNull(store.activeModelFile())
+    }
+
+    private fun taskPayload(size: Int = 128): ByteArray = ByteArray(size) { (it % 251).toByte() }.apply {
+        this[0] = 0x50
+        this[1] = 0x4B
+        this[2] = 0x03
+        this[3] = 0x04
+    }
+
+    private fun entry(
+        payload: ByteArray,
+        sha256: String? = sha256Hex(payload),
+        url: String = "${AiModelCatalog.ALLOWED_RELEASE_URL_PREFIX}test/model.task",
+        sizeBytes: Long = payload.size.toLong(),
+    ) = AiModelCatalogEntry(
+        id = "hardening-model",
+        displayName = "Hardening",
+        fileName = "model.task",
+        sizeBytes = sizeBytes,
+        minRamGb = 4,
+        minTier = HardwareAiTier.LIGHT,
+        license = "Apache 2.0",
+        directDownloadUrl = url,
+        sha256 = sha256,
+        browserPageUrl = "https://models.example",
+        promptFormat = PromptFormat.GENERIC_V1,
+    )
+
+    private class ServingClient(private val body: ByteArray) {
+        var calls = 0
+        val client: OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                calls++
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+    }
+
+    @Test
+    fun missingSha256FailsClosedWithoutDownloading() = runBlocking {
+        val payload = taskPayload()
+        for (missing in listOf(null, "", "   ")) {
+            val server = ServingClient(payload)
+            val downloader = LocalModelDownloader(store, server.client)
+
+            val result = downloader.download(entry(payload, sha256 = missing))
+
+            assertTrue(result.isFailure)
+            assertEquals("Missing SHA-256 digest", result.exceptionOrNull()?.message)
+            assertEquals(0, server.calls)
+            assertNull(store.activeModelFile())
+            assertTrue(downloader.state.value is ModelDownloadState.Failed)
+        }
+    }
+
+    @Test
+    fun disallowedUrlIsRejectedWithoutDownloading() = runBlocking {
+        val payload = taskPayload()
+        val server = ServingClient(payload)
+        val downloader = LocalModelDownloader(store, server.client)
+
+        val result = downloader.download(entry(payload, url = "https://evil.example/model.task"))
+
+        assertTrue(result.isFailure)
+        assertEquals(0, server.calls)
+        assertNull(store.activeModelFile())
+        assertTrue(downloader.state.value is ModelDownloadState.Failed)
+    }
+
+    @Test
+    fun injectedUrlValidatorDecidesWhichUrlsAreAccepted() = runBlocking {
+        val payload = taskPayload()
+        val server = ServingClient(payload)
+        val downloader = LocalModelDownloader(store, server.client, urlValidator = { it.startsWith("https://mirror.test/") })
+
+        assertTrue(downloader.download(entry(payload, url = "https://mirror.test/model.task")).isSuccess)
+        assertEquals(1, server.calls)
+    }
+
+    @Test
+    fun bodyLargerThanDeclaredSizeIsCutOffAndNothingIsInstalled() = runBlocking {
+        val oversized = taskPayload(4096)
+        val declared = oversized.copyOf(1024)
+        val server = ServingClient(oversized)
+        val downloader = LocalModelDownloader(store, server.client)
+
+        val result = downloader.download(entry(declared))
+
+        assertTrue(result.isFailure)
+        assertEquals("Download exceeded expected size", result.exceptionOrNull()?.message)
+        assertNull(store.activeModelFile())
+        assertTrue(rootDir.listFiles().orEmpty().none { it.name.endsWith(".part") })
+        assertTrue(downloader.state.value is ModelDownloadState.Failed)
+    }
+
+    @Test
+    fun unknownDeclaredSizeFallsBackToTheConfiguredCap() = runBlocking {
+        val oversized = taskPayload(4096)
+        val server = ServingClient(oversized)
+        val downloader = LocalModelDownloader(store, server.client, maxUnknownSizeBytes = 2048L)
+
+        val result = downloader.download(entry(oversized, sizeBytes = 0L))
+
+        assertTrue(result.isFailure)
         assertNull(store.activeModelFile())
     }
 }

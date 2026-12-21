@@ -171,6 +171,7 @@ internal fun SafetySection(
                     Text(stringResource(labelRes, alert.secondsRemaining))
                 }
             }
+            CrashAlertState.SosSending -> Text(stringResource(R.string.settings_safety_sending_sos))
             else -> {
                 OutlinedButton(
                     onClick = { onIntent(SettingsUiIntent.SimulateCrashAlert) },

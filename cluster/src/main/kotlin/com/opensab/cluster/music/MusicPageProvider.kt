@@ -5,6 +5,7 @@ import com.opensab.cluster.NavigationAction
 import com.opensab.cluster.PageProvider
 import com.opensab.cluster.ResumeBehavior
 import com.opensab.cluster.SpeakingPage
+import com.opensab.cluster.WorkingPage
 import com.opensab.cluster.mirror.MIRROR_REQUEST_ID
 import com.opensab.cluster.mirror.MirrorAction
 import com.opensab.cluster.mirror.MirrorActionToken
@@ -21,9 +22,19 @@ import com.opensab.domain.speech.SpeechRequest
 import com.opensab.domain.speech.SpeechToken
 import com.opensab.sab.protocol.assignment.FunctionId
 import com.opensab.sab.protocol.projection.ProjectionFrame
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transformLatest
+import kotlin.time.Duration
 
 /** Live media card pushed when the rider selects the music entry of the root menu. */
 class MusicPageProvider(
@@ -32,10 +43,26 @@ class MusicPageProvider(
     private val copy: ClusterTextResolver,
     /** "Handlebar Volume Control". Off, the vertical keys stop changing the phone volume here; mute does not. */
     private val volumeControl: StateFlow<Boolean>,
+    /**
+     * "Return to menu automatically": how long the page waits without a press before handing the
+     * cluster back to the root menu, or null for never. Followed live, so changing it while the
+     * page is mounted takes effect at once.
+     */
+    private val autoReturnTimeout: StateFlow<Duration?>,
     private val musicManager: MusicManager?
-) : PageProvider, SpeakingPage {
+) : WorkingPage, SpeakingPage {
 
     override val name: String = "MusicPage"
+
+    /**
+     * One tick per rider press that keeps the page mounted. Track changes never land here: a
+     * playlist moving on by itself is not the rider using the page, and counting it would keep
+     * the music card on screen for as long as the music plays.
+     */
+    private val activity = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     override val speech: Flow<List<SpeechRequest>> = flow {
         emit(listOf(SpeechRequest(SpeechToken.MUSIC_LIVE)))
@@ -104,34 +131,41 @@ class MusicPageProvider(
 
     override val invalidations: Flow<Unit> = redrawOn(musicState)
 
-    override fun onInput(functionId: FunctionId): NavigationAction = when (functionId) {
-        FunctionId.MENU -> NavigationAction.Reset
+    /**
+     * The inactivity countdown, restarted by every press and by every change of the setting.
+     *
+     * The activity subscription is held for the whole countdown rather than re-taken after each
+     * press, so a press arriving between two waits cannot slip through unseen.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override suspend fun work(): NavigationAction =
+        autoReturnTimeout
+            .transformLatest { timeout ->
+                if (timeout != null) {
+                    emitAll(
+                        activity
+                            .onStart { emit(Unit) }
+                            .mapLatest {
+                                delay(timeout)
+                                NavigationAction.Reset
+                            }
+                    )
+                }
+            }
+            .first()
 
-        FunctionId.BACK -> {
-            musicManager?.togglePlayPause()
-            NavigationAction.None
+    override fun onInput(functionId: FunctionId): NavigationAction {
+        when (functionId) {
+            FunctionId.MENU -> return NavigationAction.Reset
+            FunctionId.BACK -> musicManager?.togglePlayPause()
+            FunctionId.SELECT -> musicManager?.skipToNext()
+            FunctionId.PREVIOUS, FunctionId.VOLUME_UP -> if (volumeControl.value) musicManager?.volumeUp()
+            FunctionId.NEXT, FunctionId.VOLUME_DOWN -> if (volumeControl.value) musicManager?.volumeDown()
+            FunctionId.VOLUME_MUTE -> musicManager?.toggleMute()
+            else -> return NavigationAction.None
         }
-
-        FunctionId.SELECT -> {
-            musicManager?.skipToNext()
-            NavigationAction.None
-        }
-
-        FunctionId.PREVIOUS, FunctionId.VOLUME_UP -> {
-            if (volumeControl.value) musicManager?.volumeUp()
-            NavigationAction.None
-        }
-
-        FunctionId.NEXT, FunctionId.VOLUME_DOWN -> {
-            if (volumeControl.value) musicManager?.volumeDown()
-            NavigationAction.None
-        }
-
-        FunctionId.VOLUME_MUTE -> {
-            musicManager?.toggleMute()
-            NavigationAction.None
-        }
-
-        else -> NavigationAction.None
+        // Reached only by a button the page acted on: the rider is using it, so the countdown restarts.
+        activity.tryEmit(Unit)
+        return NavigationAction.None
     }
 }

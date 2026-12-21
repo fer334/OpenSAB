@@ -49,11 +49,33 @@ class PopupManager(
     /** One switch-off per degraded bit: a popup for another bit must not cancel this one's. */
     private val degradedExpiryJobs = mutableMapOf<ActiveIndicator, Job>()
 
+    private var suspended = false
+    private var generation = 0L
+    private var inFlight = 0
+
+    val hasActiveOrPendingWork: Boolean
+        get() = activePopUp != null || queue.size > 0 || inFlight > 0 || degradedExpiryJobs.values.any { it.isActive }
+
+    fun setSuspended(suspended: Boolean) {
+        if (this.suspended == suspended) return
+        this.suspended = suspended
+        generation++
+        if (suspended) cancelTimers()
+    }
+
+    private fun cancelTimers() {
+        expiryJob?.cancel()
+        expiryJob = null
+        degradedExpiryJobs.values.forEach { it.cancel() }
+        degradedExpiryJobs.clear()
+    }
+
     fun start(scope: CoroutineScope) {
         this.scope = scope
     }
 
     suspend fun post(popUp: QueuedPopUp) {
+        if (suspended) return
         if (!capabilities.state.value.supportsModals) {
             degradeToIndicator(popUp)
             return
@@ -80,12 +102,19 @@ class PopupManager(
     private suspend fun degradeToIndicator(popUp: QueuedPopUp) {
         val indicator = popUp.priority.toIndicator()
         Log.d("PopUp %s degraded to indicator %s", popUp.id, indicator)
-        activeIndicators.set(indicator, enabled = true)
+        val started = generation
+        inFlight++
+        try {
+            activeIndicators.set(indicator, enabled = true)
+        } finally {
+            inFlight--
+        }
+        if (started != generation) return
 
         degradedExpiryJobs.remove(indicator)?.cancel()
         scope?.launch {
             delay(popUp.duration)
-            activeIndicators.set(indicator, enabled = false)
+            if (started == generation) activeIndicators.set(indicator, enabled = false)
         }?.let { degradedExpiryJobs[indicator] = it }
     }
 
@@ -113,7 +142,7 @@ class PopupManager(
     }
 
     suspend fun onInput(functionId: FunctionId): Boolean {
-        if (activePopUp == null) {
+        if (suspended || activePopUp == null) {
             return false
         }
         when (functionId) {
@@ -124,14 +153,22 @@ class PopupManager(
     }
 
     suspend fun dismissActive() {
+        if (suspended) return
+        val started = generation
         val active = activePopUp ?: return
         Log.d("Dismissing popup %s", active.id)
         activePopUp = null
         stopExpiryWatchdog()
         projectionMirror.publishPopUp(null)
 
-        screenProjector.dismissActivePopUp()
-            .onFailure { Log.w(it, "Could not dismiss popup %s", active.id) }
+        inFlight++
+        try {
+            screenProjector.dismissActivePopUp()
+                .onFailure { Log.w(it, "Could not dismiss popup %s", active.id) }
+        } finally {
+            inFlight--
+        }
+        if (started != generation) return
 
         val next = queue.poll()
         if (next != null) {
@@ -142,11 +179,10 @@ class PopupManager(
     }
 
     fun clear() {
+        suspended = false
+        generation++
         activePopUp = null
-        expiryJob?.cancel()
-        expiryJob = null
-        degradedExpiryJobs.values.forEach { it.cancel() }
-        degradedExpiryJobs.clear()
+        cancelTimers()
         scope = null
         queue.clear()
     }
@@ -170,14 +206,17 @@ class PopupManager(
     }
 
     private suspend fun present(popUp: QueuedPopUp) {
+        val started = generation
         activePopUp = popUp
         projectionMirror.publishPopUp(popUp.toMirror())
         screenProjector.postPopUp(popUp)
             .onFailure { Log.w(it, "Could not project popup %s", popUp.id) }
 
+        if (started != generation || activePopUp !== popUp) return
         expiryJob?.cancel()
         expiryJob = scope?.launch {
             delay(popUp.duration)
+            if (started != generation || activePopUp !== popUp) return@launch
             Log.d("PopUp %s expired after %d ms", popUp.id, popUp.duration.inWholeMilliseconds)
             dismissActive()
         }

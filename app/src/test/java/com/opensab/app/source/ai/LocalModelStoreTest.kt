@@ -18,6 +18,24 @@ class LocalModelStoreTest {
     val tempFolder = TemporaryFolder()
 
     @Test
+    fun failedStartupRestorePreservesTheOnlyUsableBackup() {
+        val dir = tempFolder.newFolder()
+        val backup = java.io.File(dir, LocalModelStore.MODEL_LITERTLM_FILE_NAME + ".bak")
+        val payload = liteRtLmPayload()
+        backup.writeBytes(payload)
+
+        val failedRestore = LocalModelStore(dir, minValidBytes = 16L, moveFile = { _, _ -> false })
+
+        assertNull(failedRestore.activeModelFile())
+        assertTrue(backup.isFile)
+        assertTrue(payload.contentEquals(backup.readBytes()))
+
+        val restarted = LocalModelStore(dir, minValidBytes = 16L)
+        assertTrue(payload.contentEquals(restarted.activeModelFile()!!.readBytes()))
+        assertFalse(backup.exists())
+    }
+
+    @Test
     fun startsNotInstalledWhenDirectoryIsEmpty() {
         val store = LocalModelStore(tempFolder.newFolder("ai"), minValidBytes = 16L)
         assertEquals(AiModelState.NotInstalled, store.state.value)
@@ -167,5 +185,141 @@ class LocalModelStoreTest {
         val cachedAfterLoad = java.io.File(cacheDir, "xnnpack_weights.bin").apply { writeBytes(ByteArray(32)) }
         assertTrue(store.delete())
         assertFalse(cachedAfterLoad.exists())
+    }
+
+    private fun liteRtLmPayload(size: Int = 64, fill: Byte = 0x11): ByteArray = ByteArray(size) { fill }.apply {
+        "LITERTLM".toByteArray(Charsets.US_ASCII).copyInto(this)
+    }
+
+    private fun failingStagedMoves(fail: () -> Boolean): (java.io.File, java.io.File) -> Boolean = { from, to ->
+        if (fail() && from.name.endsWith(".part")) false else from.renameTo(to)
+    }
+
+    @Test
+    fun failedPromotionKeepsTheExistingWorkingModel() = runTest {
+        val dir = tempFolder.newFolder("ai")
+        var failStaged = false
+        val store = LocalModelStore(dir, minValidBytes = 16L, moveFile = failingStagedMoves { failStaged })
+        val working = validTaskPayload(48)
+        assertTrue(store.importFrom("working.task") { ByteArrayInputStream(working) }.isSuccess)
+
+        failStaged = true
+        val result = store.importFrom("replacement.task") { ByteArrayInputStream(validTaskPayload(96)) }
+
+        assertTrue(result.isFailure)
+        assertEquals(AiModelState.Installed("working.task", 48L), store.state.value)
+        assertTrue(working.contentEquals(store.activeModelFile()!!.readBytes()))
+        assertEquals(
+            listOf(LocalModelStore.META_FILE_NAME, LocalModelStore.MODEL_FILE_NAME),
+            dir.list()!!.sorted(),
+        )
+    }
+
+    @Test
+    fun failedPromotionAcrossFormatsRestoresTheOtherFormatModel() = runTest {
+        val dir = tempFolder.newFolder("ai")
+        var failStaged = false
+        val store = LocalModelStore(dir, minValidBytes = 16L, moveFile = failingStagedMoves { failStaged })
+        val working = liteRtLmPayload()
+        assertTrue(store.importFrom("assist.litertlm") { ByteArrayInputStream(working) }.isSuccess)
+
+        failStaged = true
+        assertTrue(store.importFrom("other.task") { ByteArrayInputStream(validTaskPayload(32)) }.isFailure)
+
+        assertEquals(LocalModelStore.MODEL_LITERTLM_FILE_NAME, store.activeModelFile()?.name)
+        assertTrue(working.contentEquals(store.activeModelFile()!!.readBytes()))
+        assertFalse(dir.list()!!.any { it.endsWith(".bak") || it.endsWith(".part") })
+    }
+
+    @Test
+    fun exceptionWhileMovingStagedFileRestoresTheExistingModel() = runTest {
+        val dir = tempFolder.newFolder("ai")
+        var explode = false
+        val store = LocalModelStore(dir, minValidBytes = 16L, moveFile = { from, to ->
+            if (explode && from.name.endsWith(".part")) throw java.io.IOException("disk gone")
+            from.renameTo(to)
+        })
+        val working = validTaskPayload(48)
+        assertTrue(store.importFrom("working.task") { ByteArrayInputStream(working) }.isSuccess)
+
+        explode = true
+        assertTrue(store.importFrom("replacement.task") { ByteArrayInputStream(validTaskPayload(96)) }.isFailure)
+
+        assertEquals(AiModelState.Installed("working.task", 48L), store.state.value)
+        assertTrue(working.contentEquals(store.activeModelFile()!!.readBytes()))
+    }
+
+    @Test
+    fun failedPromotionAndRollbackPublishMissingModelAndKeepBackup() = runTest {
+        val dir = tempFolder.newFolder()
+        var failMoves = false
+        val store = LocalModelStore(dir, minValidBytes = 16L, moveFile = { from, to ->
+            if (failMoves && (from.name.endsWith(".part") || from.name.endsWith(".bak"))) {
+                false
+            } else {
+                from.renameTo(to)
+            }
+        })
+        val original = validTaskPayload(48)
+        assertTrue(store.importFrom("original.task") { ByteArrayInputStream(original) }.isSuccess)
+
+        failMoves = true
+        assertTrue(store.importFrom("replacement.task") { ByteArrayInputStream(validTaskPayload(96)) }.isFailure)
+
+        assertEquals(AiModelState.NotInstalled, store.state.value)
+        assertNull(store.activeModelFile())
+        val backup = java.io.File(dir, LocalModelStore.MODEL_FILE_NAME + ".bak")
+        assertTrue(original.contentEquals(backup.readBytes()))
+    }
+
+    @Test
+    fun successfulPromotionLeavesNoBackupBehind() = runTest {
+        val dir = tempFolder.newFolder("ai")
+        val store = LocalModelStore(dir, minValidBytes = 16L)
+        assertTrue(store.importFrom("first.task") { ByteArrayInputStream(validTaskPayload(32)) }.isSuccess)
+        assertTrue(store.importFrom("second.litertlm") { ByteArrayInputStream(liteRtLmPayload()) }.isSuccess)
+
+        assertEquals(
+            listOf(LocalModelStore.MODEL_LITERTLM_FILE_NAME, LocalModelStore.META_FILE_NAME),
+            dir.list()!!.sorted(),
+        )
+    }
+
+    @Test
+    fun startupRestoresBackupWhenNoActiveModelExists() {
+        val dir = tempFolder.newFolder("ai")
+        val backup = liteRtLmPayload()
+        java.io.File(dir, LocalModelStore.MODEL_LITERTLM_FILE_NAME + ".bak").writeBytes(backup)
+
+        val store = LocalModelStore(dir, minValidBytes = 16L)
+
+        assertEquals(LocalModelStore.MODEL_LITERTLM_FILE_NAME, store.activeModelFile()?.name)
+        assertTrue(backup.contentEquals(store.activeModelFile()!!.readBytes()))
+        assertTrue(store.state.value is AiModelState.Installed)
+        assertFalse(dir.list()!!.any { it.endsWith(".bak") })
+    }
+
+    @Test
+    fun startupDropsBackupWhenAnActiveModelAlreadyExists() {
+        val dir = tempFolder.newFolder("ai")
+        val active = validTaskPayload(48)
+        java.io.File(dir, LocalModelStore.MODEL_FILE_NAME).writeBytes(active)
+        java.io.File(dir, LocalModelStore.MODEL_LITERTLM_FILE_NAME + ".bak").writeBytes(liteRtLmPayload())
+
+        val store = LocalModelStore(dir, minValidBytes = 16L)
+
+        assertTrue(active.contentEquals(store.activeModelFile()!!.readBytes()))
+        assertEquals(listOf(LocalModelStore.MODEL_FILE_NAME), dir.list()!!.sorted())
+    }
+
+    @Test
+    fun startupDiscardsInvalidBackup() {
+        val dir = tempFolder.newFolder("ai")
+        java.io.File(dir, LocalModelStore.MODEL_FILE_NAME + ".bak").writeBytes(ByteArray(64) { 0x42 })
+
+        val store = LocalModelStore(dir, minValidBytes = 16L)
+
+        assertEquals(AiModelState.NotInstalled, store.state.value)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
     }
 }

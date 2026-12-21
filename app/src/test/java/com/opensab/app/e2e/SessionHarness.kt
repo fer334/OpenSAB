@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.flowOf
 import com.opensab.domain.settings.VoiceVerbosity
 import androidx.lifecycle.ViewModelStore
 import com.opensab.app.ble.GattTransportFactory
+import com.opensab.app.di.MediaModule
 import com.opensab.app.di.MessageModule
 import com.opensab.app.di.NotificationModule
 import com.opensab.app.di.OrchestratorModule
@@ -316,6 +317,7 @@ class SessionHarness(
         sentLinger = sentLinger,
         rootMenuEntries = OrchestratorModule.provideRootMenuEntries(settings, sessionScope),
         handlebarVolumeControl = volumeControlOn,
+        musicAutoReturnTimeout = MediaModule.provideMusicAutoReturnTimeout(settings, sessionScope),
         inboundCallMode = settings.settingsFlow.map { it.inboundCallMode }.distinctUntilChanged(),
         inboundMessageMode = settings.settingsFlow.map { it.inboundMessageMode }.distinctUntilChanged(),
         presentation = ClusterPresentation(clusterResolver, captionResolver),
@@ -332,6 +334,7 @@ class SessionHarness(
     val crashAlertController = com.opensab.cluster.safety.CrashAlertController(
         smsSender = smsSender,
         cuePlayer = wrappedCuePlayer,
+        clockMillis = { 0L },
         currentSettings = { latestSafetySettings.value },
     )
 

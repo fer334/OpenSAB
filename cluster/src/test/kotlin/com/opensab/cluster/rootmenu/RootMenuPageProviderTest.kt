@@ -18,6 +18,8 @@ import com.opensab.domain.call.CallStatus
 import com.opensab.domain.message.MessageInfo
 import com.opensab.domain.nav.ManeuverType
 import com.opensab.domain.nav.NavInstruction
+import com.opensab.domain.nav.NavigationNotification
+import com.opensab.domain.nav.OrganicMapsReader
 import com.opensab.domain.settings.RootMenuEntry
 import com.opensab.domain.speech.SpeechArg
 import com.opensab.domain.speech.SpeechQuantity
@@ -281,6 +283,25 @@ class RootMenuPageProviderTest {
         assertEquals(IconId.DA_TURN_LEFT, frame.contentIconId)
         assertEquals("400 m", frame.contentTextLine1)
         assertEquals("", frame.contentTextLine2)
+    }
+
+    @Test
+    fun rendersActiveNavigationIconAndDistanceWithoutARecognizedArrow() {
+        val instructions = MutableStateFlow<NavInstruction?>(null)
+        val page = provider(items = listOf(RootMenuItem.NAVIGATION), navInstruction = instructions)
+
+        for (arrow in listOf(null, "unrecognized_arrow")) {
+            instructions.value = requireNotNull(OrganicMapsReader.read(NavigationNotification.fromExtras(
+                packageName = "app.organicmaps",
+                arrow = arrow,
+                text = mapOf(NavigationNotification.EXTRA_TITLE to "200\u00A0m")::get,
+                int = { null }
+            )))
+            val frame = page.render(52) as ProjectionFrame.MenuScreen
+            assertEquals(IconId.ACTIVE_NAVIGATION, frame.contentIconId)
+            assertEquals("200\u00A0m", frame.contentTextLine1)
+            assertEquals("", frame.contentTextLine2)
+        }
     }
 
     @Test

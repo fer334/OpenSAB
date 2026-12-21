@@ -53,8 +53,8 @@ class MediaEngineManifestTest {
         val debugManifest = File(srcDir, "debug/AndroidManifest.xml")
         val text = debugManifest.readText()
         assertTrue(
-            "Debug manifest comments must specify -p com.opensab to avoid BAL/implicit broadcast drops",
-            text.contains("adb shell am broadcast -p com.opensab -a com.opensab.debug.TRIGGER_PLAY")
+            "Debug manifest comments must specify -p com.opensab.debug to avoid BAL/implicit broadcast drops",
+            text.contains("adb shell am broadcast -p com.opensab.debug -a com.opensab.debug.TRIGGER_PLAY")
         )
     }
 

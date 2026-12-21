@@ -7,8 +7,9 @@ import com.opensab.sab.protocol.projection.IconId
  * The cluster, not the source, decides the [IconId]. `DA_TURN_ROUNDABOUT_n` is the exit angle on a
  * counterclockwise roundabout, and `_LEFT` its mirror, for driving on the left.
  */
-fun ManeuverType.toProjectionIconId(): IconId = when (this) {
-    ManeuverType.STRAIGHT, ManeuverType.UNKNOWN -> IconId.DA_TURN_STRAIGHT
+fun ManeuverType.toProjectionIconId(): IconId? = when (this) {
+    ManeuverType.UNKNOWN -> null
+    ManeuverType.STRAIGHT -> IconId.DA_TURN_STRAIGHT
     ManeuverType.DEPART -> IconId.DA_TURN_DEPART
     ManeuverType.TURN_SLIGHT_LEFT -> IconId.DA_TURN_SLIGHT_LEFT
     ManeuverType.TURN_LEFT -> IconId.DA_TURN_LEFT

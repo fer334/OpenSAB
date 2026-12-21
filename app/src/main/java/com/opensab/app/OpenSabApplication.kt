@@ -2,6 +2,7 @@ package com.opensab.app
 
 import com.opensab.app.source.ai.MemoryPressureObserver
 import com.opensab.app.source.ride.RideSavedNotifier
+import com.opensab.app.source.update.AppUpdateNotifier
 import com.opensab.domain.ai.AutoRideSummaryCoordinator
 import android.app.Activity
 import android.app.Application
@@ -12,6 +13,7 @@ import com.opensab.app.logging.FileLoggingTree
 import com.opensab.app.logging.JournalLimit
 import com.opensab.app.logging.JournalRecordingSwitch
 import com.opensab.app.logging.TimberLogSink
+import com.opensab.app.logging.VerboseLoggingOverride
 import com.opensab.app.logging.isDebuggableBuild
 import com.opensab.app.service.AppVisibility
 import com.opensab.logging.Log
@@ -50,6 +52,9 @@ class OpenSabApplication : Application() {
     var journalReader: JournalReader = NoSessionJournal
         private set
 
+    @Inject
+    lateinit var verboseLoggingOverride: VerboseLoggingOverride
+
     /** Lazy for the same reason: resolving it starts the settings read, which can log. */
     @Inject
     @VerboseLogging
@@ -61,6 +66,10 @@ class OpenSabApplication : Application() {
     /** Lazy: resolving it opens the ride store, whose recovery logs, so it waits for the log. */
     @Inject
     lateinit var rideSavedNotifier: Lazy<RideSavedNotifier>
+
+    /** Lazy for the same reason: resolving it reads the settings and the update store. */
+    @Inject
+    lateinit var appUpdateNotifier: Lazy<AppUpdateNotifier>
 
     @Inject
     lateinit var memoryPressureObserver: Lazy<MemoryPressureObserver>
@@ -82,7 +91,7 @@ class OpenSabApplication : Application() {
         if (isDebuggableBuild()) {
             Timber.plant(FacadeAwareDebugTree())
         }
-        Log.install(TimberLogSink { verboseLogging.get().value })
+        Log.install(TimberLogSink { verboseLogging.get().value || verboseLoggingOverride.isForced })
         verboseLogging.get()
         val limit = journalLimit.get()
         val logDir = getExternalFilesDir(null)?.resolve("logs") ?: filesDir.resolve("logs")
@@ -94,6 +103,7 @@ class OpenSabApplication : Application() {
         journalRecordingSwitch.get().start(journal::setEnabled)
         Timber.i("OpenSAB starting up, session journal ready at %s", logDir.absolutePath)
         rideSavedNotifier.get().start()
+        appUpdateNotifier.get().start()
         autoRideSummaryCoordinator.get().start()
         registerComponentCallbacks(memoryPressureObserver.get())
     }

@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.opensab.app.R
+import com.opensab.app.debug.ClusterLabLauncher
+import com.opensab.app.debug.NoOpClusterLabLauncher
 import com.opensab.app.theme.OpenSABTheme
 import com.opensab.app.ui.update.hasActionableUpdate
 import com.opensab.domain.settings.InboundCallMode
@@ -78,6 +80,7 @@ fun SettingsScreen(
     initialSubScreen: SettingsSubScreen? = null,
     onExitSubScreen: (() -> Unit)? = null,
     onOpenUpdates: () -> Unit = {},
+    clusterLabLauncher: ClusterLabLauncher = NoOpClusterLabLauncher,
 ) {
     val settings = state.settings
     var activeSubScreen by rememberSaveable { mutableStateOf(initialSubScreen) }
@@ -271,6 +274,7 @@ fun SettingsScreen(
                             }
                             item {
                                 DiagnosticsSection(
+                                    clusterLabLauncher = clusterLabLauncher,
                                     settings = settings,
                                     verboseLogging = state.verboseLogging,
                                     onIntent = onIntent,

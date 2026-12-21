@@ -7,6 +7,7 @@ import com.opensab.domain.update.AppUpdateError
 import com.opensab.domain.update.AppUpdateException
 import com.opensab.domain.update.AppUpdateRepository
 import com.opensab.domain.update.AppUpdateState
+import com.opensab.domain.update.AppUpdateStore
 import com.opensab.domain.update.AppVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,12 +20,13 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Coordinates release checks, APK downloads, startup throttling, and banner dismissal.
+ * Coordinates release checks, APK downloads, automatic check throttling, and banner dismissal.
  *
- * **Single owner** of [state], in-flight check/download jobs, the startup check throttle timestamp,
- * and the dismissed release tag. All mutable bookkeeping and [_state] transitions are serialized
- * under [lock], while job cancellations happen outside [lock] to avoid deadlock. Provided as a
- * `@Singleton` by `UpdateModule`.
+ * **Single owner** of [state], in-flight check/download jobs, the last successful check timestamp
+ * (persisted through [store], so the daily throttle survives a process restart), and the dismissed
+ * release tag. All mutable bookkeeping and [_state] transitions are serialized under [lock], while
+ * job cancellations happen outside [lock] to avoid deadlock. Provided as a `@Singleton` by
+ * `UpdateModule`.
  */
 class AppUpdateController(
     private val repository: AppUpdateRepository,
@@ -32,6 +34,7 @@ class AppUpdateController(
     private val settingsRepository: SettingsRepository,
     val installedVersion: AppVersion,
     private val scope: CoroutineScope,
+    private val store: AppUpdateStore,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val checkThrottleMillis: Long = DEFAULT_CHECK_THROTTLE_MILLIS,
 ) {
@@ -44,29 +47,27 @@ class AppUpdateController(
     private var checkRunId: Long = 0L
     private var downloadRunId: Long = 0L
     private var activeDownloadCancelled: AtomicBoolean? = null
-    private var lastCheckMillis: Long? = null
     private var dismissedTag: String? = null
 
     /**
-     * Performs a throttled background check when the app starts if automatic checks are enabled and
-     * the rider is not actively riding (connecting or connected to the motorcycle). Silent on
-     * network errors.
+     * Performs a throttled background check (on app open, or after a ride disconnects) if automatic
+     * checks are enabled and the rider is not actively riding (connecting or connected to the
+     * motorcycle). Silent on network errors, which leave the throttle untouched.
      */
     fun checkOnStartupIfEligible(isRiding: Boolean) {
         checkOnStartupIfEligible(isRiding = { isRiding })
     }
 
     /**
-     * Performs a throttled background check when the app starts if automatic checks are enabled and
-     * [isRiding] stays false before and after reading persisted settings. Silent on network errors.
+     * Performs a throttled background check if automatic checks are enabled and [isRiding] stays
+     * false before and after reading persisted settings. At most one successful check per
+     * [checkThrottleMillis]; a clock set backwards never blocks it. Silent on network errors.
      */
     fun checkOnStartupIfEligible(isRiding: () -> Boolean) {
         if (isRiding()) return
 
         val jobToStart: Job = synchronized(lock) {
             if (isBusyOrReady(_state.value)) return
-            val last = lastCheckMillis
-            if (last != null && nowMillis() - last < checkThrottleMillis) return
             if (checkJob?.isActive == true) return
 
             val runId = ++checkRunId
@@ -75,16 +76,19 @@ class AppUpdateController(
                     val autoCheck = settingsRepository.getSettings().autoCheckUpdates
                     if (!autoCheck) return@launch
                     if (isRiding()) return@launch
+                    val lastCheck = store.lastCheckEpochMillis()
+                    val elapsed = nowMillis() - lastCheck
+                    if (lastCheck > 0L && elapsed in 0 until checkThrottleMillis) return@launch
                     val stillEligible = synchronized(lock) {
                         checkRunId == runId && !isBusyOrReady(_state.value)
                     }
                     if (!stillEligible) return@launch
 
                     val result = repository.checkForUpdate()
+                    if (result.isSuccess) store.setLastCheckEpochMillis(nowMillis())
                     synchronized(lock) {
                         if (checkRunId != runId || isBusyOrReady(_state.value)) return@synchronized
                         result.onSuccess { release ->
-                            lastCheckMillis = nowMillis()
                             _state.value = if (release != null) {
                                 AppUpdateState.Available(
                                     release = release,
@@ -109,7 +113,7 @@ class AppUpdateController(
         jobToStart.start()
     }
 
-    /** Explicitly triggered by the rider from Settings or the update sheet. */
+    /** Explicitly triggered by the rider from Settings or the update sheet; ignores the throttle. */
     fun checkNow() {
         val (previousCheck, jobToStart) = synchronized(lock) {
             val current = _state.value
@@ -122,6 +126,7 @@ class AppUpdateController(
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val result = repository.checkForUpdate()
+                    if (result.isSuccess) store.setLastCheckEpochMillis(nowMillis())
                     synchronized(lock) {
                         if (checkRunId != runId) return@synchronized
                         val stateNow = _state.value
@@ -133,7 +138,6 @@ class AppUpdateController(
                         }
                         result.fold(
                             onSuccess = { release ->
-                                lastCheckMillis = nowMillis()
                                 _state.value = if (release != null) {
                                     AppUpdateState.Available(release = release, dismissed = false)
                                 } else {
@@ -326,6 +330,6 @@ class AppUpdateController(
         (throwable as? AppUpdateException)?.error ?: AppUpdateError.Unknown
 
     companion object {
-        const val DEFAULT_CHECK_THROTTLE_MILLIS: Long = 6L * 60L * 60L * 1000L
+        const val DEFAULT_CHECK_THROTTLE_MILLIS: Long = 24L * 60L * 60L * 1000L
     }
 }

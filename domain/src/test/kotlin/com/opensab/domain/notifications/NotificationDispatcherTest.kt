@@ -7,7 +7,6 @@ import com.opensab.domain.message.MessageNotificationEvent
 import com.opensab.domain.nav.ArrowBits
 import com.opensab.domain.nav.ArrowMatch
 import com.opensab.domain.nav.ArrowRecognition
-import com.opensab.domain.nav.ArrowRecognizer
 import com.opensab.domain.nav.ManeuverType
 import com.opensab.domain.nav.NavInstruction
 import com.opensab.domain.nav.NavigationNotificationBus
@@ -50,7 +49,10 @@ class NotificationDispatcherTest {
         callBus = callBus,
         messageBus = messageBus,
         navigationBus = navigationBus,
-        arrows = ArrowRecognizer { mapOf("maneuver_depart" to departArrow) },
+        arrowReferences = { pkg ->
+            val name = if (pkg == "app.organicmaps") "ic_turn_right" else "maneuver_depart"
+            mapOf(name to departArrow)
+        },
         interceptNavigation = { intercept },
         sendIntent = { sentIntents += it },
         sendReply = { packageName, action, text -> sentReplies += Triple(packageName, action, text); true }
@@ -343,6 +345,26 @@ class NotificationDispatcherTest {
         assertEquals(NotificationRoute.NAVIGATION, route)
         assertEquals(listOf<NavInstruction?>(null), collected.instructions)
         assertEquals(listOf(CallNotificationEvent.Removed(MAPS_KEY)), collected.calls)
+    }
+
+    @Test
+    fun organicMapsGuidanceSurvivesRemovalOfAnOlderGoogleMapsNotification() = runTest {
+        val collected = collectAll()
+        val organic = ListenedNotification<String, String>(
+            key = "organic",
+            packageName = "app.organicmaps",
+            category = "navigation",
+            texts = mapOf(EXTRA_TITLE to "200\u00A0m", EXTRA_TEXT to "Calle Mayor")
+        )
+        dispatcher.onPosted(maps(), drawing(departArrow))
+        val outcome = dispatcher.onPosted(organic, drawing(departArrow)) as PostedOutcome.Navigation
+
+        assertEquals(ManeuverType.TURN_RIGHT, outcome.instruction.maneuver)
+        assertEquals("Calle Mayor", outcome.instruction.streetName)
+        dispatcher.onRemoved(maps())
+        assertEquals(outcome.instruction, collected.instructions.last())
+        dispatcher.onRemoved(organic)
+        assertNull(collected.instructions.last())
     }
 
     @Test

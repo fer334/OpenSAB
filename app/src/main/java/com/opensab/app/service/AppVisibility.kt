@@ -25,6 +25,9 @@ class AppVisibility(private val clock: () -> Long, private val graceMs: Long) {
         }
     }
 
+    /** An activity is resumed right now, with no grace: the rider is looking at the app. */
+    fun isResumed(): Boolean = synchronized(lock) { resumed > 0 }
+
     fun isVisible(): Boolean = synchronized(lock) {
         if (resumed > 0) return true
         val paused = lastPausedAt ?: return false

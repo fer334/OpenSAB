@@ -43,4 +43,17 @@ class AppVisibilityTest {
 
         assertTrue(visibility.isVisible())
     }
+
+    @Test
+    fun resumedHasNoGraceAfterThePause() {
+        assertFalse(visibility.isResumed())
+        visibility.onResumed()
+        assertTrue(visibility.isResumed())
+
+        now = 10_000
+        visibility.onPaused()
+
+        assertFalse("The visibility grace must not count as being in the foreground", visibility.isResumed())
+        assertTrue(visibility.isVisible())
+    }
 }

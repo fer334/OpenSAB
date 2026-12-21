@@ -11,8 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.opensab.app.R
+import com.opensab.app.debug.ClusterLabLauncher
+import com.opensab.app.debug.NoOpClusterLabLauncher
 import com.opensab.domain.settings.AppSettings
 
 @Composable
@@ -21,7 +24,8 @@ internal fun DiagnosticsSection(
     verboseLogging: Boolean,
     onIntent: (SettingsUiIntent) -> Unit,
     onResetKeys: () -> Unit,
-    onResetDefaults: () -> Unit
+    onResetDefaults: () -> Unit,
+    clusterLabLauncher: ClusterLabLauncher = NoOpClusterLabLauncher
 ) {
     SettingsCategory(
         title = stringResource(R.string.settings_hub_advanced_title),
@@ -51,6 +55,15 @@ internal fun DiagnosticsSection(
                 onIntent(SettingsUiIntent.UpdateSettings { it.copy(projectWithoutSabModeGrant = checked) })
             }
         )
+        if (clusterLabLauncher.isAvailable) {
+            val context = LocalContext.current
+            SettingsActionItem(
+                title = clusterLabLauncher.title,
+                subtitle = clusterLabLauncher.subtitle,
+                icon = Icons.Default.Tune,
+                onClick = { clusterLabLauncher.launch(context) }
+            )
+        }
         SettingsActionItem(
             title = stringResource(R.string.settings_reset_keys_title),
             subtitle = stringResource(R.string.settings_reset_keys_desc),

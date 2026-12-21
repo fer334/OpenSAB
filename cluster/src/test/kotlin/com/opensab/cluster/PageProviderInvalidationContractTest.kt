@@ -8,6 +8,7 @@ import com.opensab.cluster.message.MessagePageProvider
 import com.opensab.cluster.message.MessageReplyPageProvider
 import com.opensab.cluster.music.MusicPageProvider
 import com.opensab.cluster.music.VolumePageProvider
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.nav.NavVoiceSearchPageProvider
 import com.opensab.cluster.nav.NavigationPageProvider
@@ -90,7 +91,7 @@ class PageProviderInvalidationContractTest {
             ) { rootMusic.value = rootMusic.value.copy(status = PlaybackStatus.PLAYING) },
             Scenario(
                 "Music",
-                MusicPageProvider(musicState, englishClusterText, volumeControlOn, musicManager = null)
+                MusicPageProvider(musicState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager = null)
             ) { musicState.value = musicState.value.copy(status = PlaybackStatus.PLAYING) },
             Scenario(
                 "Volume",

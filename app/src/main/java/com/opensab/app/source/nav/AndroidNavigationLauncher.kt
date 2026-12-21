@@ -57,9 +57,9 @@ class AndroidNavigationLauncher(
         }
 
         return try {
+            // The destination stays out of the log: it lands in the session journal riders share.
             Log.i(
-                "Launching guided navigation for '%s' using %s (locked=%s)",
-                query,
+                "Launching guided navigation using %s (locked=%s)",
                 preferredApp.name,
                 started.deviceLocked
             )

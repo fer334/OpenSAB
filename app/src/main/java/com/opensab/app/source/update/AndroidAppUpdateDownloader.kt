@@ -34,7 +34,8 @@ import java.util.zip.ZipFile
 
 /**
  * Streams a release APK into `cacheDir/updates/<version>.apk.part`, enforces exact byte count and
- * write bounds, verifies optional SHA-256 digest and ZIP/APK structure (`AndroidManifest.xml`),
+ * write bounds, verifies the mandatory SHA-256 digest (a release without one is refused before any
+ * byte is fetched) and ZIP/APK structure (`AndroidManifest.xml`),
  * promotes it atomically to `<version>.apk`, and cleans up stale cached files.
  *
  * **Owner:** singleton DI graph (`UpdateModule`); serialized via an internal [Mutex] so only one
@@ -60,6 +61,13 @@ class AndroidAppUpdateDownloader(
         if (!GitHubReleaseParser.isAllowedApkUrl(release.apkUrl)) {
             return@withContext Result.failure(
                 AppUpdateException(AppUpdateError.InvalidApk, "Disallowed APK URL")
+            )
+        }
+        val expectedSha = release.apkSha256?.trim()
+        if (expectedSha.isNullOrEmpty()) {
+            Log.w("APK download refused for %s: no SHA-256 checksum published", release.tagName)
+            return@withContext Result.failure(
+                AppUpdateException(AppUpdateError.ChecksumMismatch, "Missing SHA-256 checksum")
             )
         }
 
@@ -176,16 +184,13 @@ class AndroidAppUpdateDownloader(
                         )
                     }
 
-                    val expectedSha = release.apkSha256
-                    if (expectedSha != null) {
-                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                            partFile.delete()
-                            Log.w("Downloaded APK for %s failed SHA-256 verification", release.tagName)
-                            return@withLock Result.failure(
-                                AppUpdateException(AppUpdateError.ChecksumMismatch, "SHA-256 mismatch")
-                            )
-                        }
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                        partFile.delete()
+                        Log.w("Downloaded APK for %s failed SHA-256 verification", release.tagName)
+                        return@withLock Result.failure(
+                            AppUpdateException(AppUpdateError.ChecksumMismatch, "SHA-256 mismatch")
+                        )
                     }
 
                     if (!isValidApkArchive(partFile)) {

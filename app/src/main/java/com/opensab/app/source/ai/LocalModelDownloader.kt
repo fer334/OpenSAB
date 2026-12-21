@@ -1,5 +1,6 @@
 package com.opensab.app.source.ai
 
+import com.opensab.domain.ai.AiModelCatalog
 import com.opensab.domain.ai.AiModelCatalogEntry
 import com.opensab.logging.Log
 import kotlinx.coroutines.CancellationException
@@ -37,12 +38,19 @@ sealed interface ModelDownloadState {
  * Streams a verified `.task` model directly into a unique staging file owned by [LocalModelStore],
  * with live progress, on-the-fly SHA-256 verification, and serialized cancellation-safe cleanup.
  *
+ * Fails closed: the URL must pass [urlValidator] (official release assets only, by default), the
+ * entry must carry a SHA-256 digest, and the stream is cut off as soon as it exceeds the declared
+ * size (or [maxUnknownSizeBytes] when the entry declares none), so a hostile or broken server can
+ * neither skip verification nor fill the disk.
+ *
  * **Owner:** singleton DI container (`AiModule`).
  */
 class LocalModelDownloader(
     private val modelStore: LocalModelStore,
     private val client: OkHttpClient,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val urlValidator: (String) -> Boolean = AiModelCatalog::isAllowedDownloadUrl,
+    private val maxUnknownSizeBytes: Long = DEFAULT_MAX_UNKNOWN_SIZE_BYTES,
 ) {
     private val downloadMutex = Mutex()
     private val _state = MutableStateFlow<ModelDownloadState>(ModelDownloadState.Idle)
@@ -58,6 +66,16 @@ class LocalModelDownloader(
     suspend fun download(entry: AiModelCatalogEntry): Result<File> = withContext(ioDispatcher) {
         val url = entry.directDownloadUrl
             ?: return@withContext Result.failure(IllegalArgumentException("Model requires browser download"))
+        if (!urlValidator(url)) {
+            Log.w("Model download refused for ${entry.id}: disallowed URL")
+            return@withContext failBeforeDownload(entry, IllegalArgumentException("Disallowed model download URL"))
+        }
+        val expectedSha = entry.sha256?.trim()
+        if (expectedSha.isNullOrEmpty()) {
+            Log.w("Model download refused for ${entry.id}: no SHA-256 digest")
+            return@withContext failBeforeDownload(entry, IllegalArgumentException("Missing SHA-256 digest"))
+        }
+        val maxWriteBytes = if (entry.sizeBytes > 0L) entry.sizeBytes else maxUnknownSizeBytes
 
         downloadMutex.withLock {
             val usableBytes = modelStore.usableSpaceBytes()
@@ -95,6 +113,7 @@ class LocalModelDownloader(
                     val buffer = ByteArray(BUFFER_SIZE)
                     var downloaded = 0L
                     var lastReported = 0L
+                    var sizeLimitExceeded = false
 
                     body.byteStream().use { input ->
                         staged.outputStream().buffered().use { output ->
@@ -102,6 +121,10 @@ class LocalModelDownloader(
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
+                                if (read.toLong() > maxWriteBytes - downloaded) {
+                                    sizeLimitExceeded = true
+                                    break
+                                }
                                 output.write(buffer, 0, read)
                                 digest.update(buffer, 0, read)
                                 downloaded += read
@@ -113,17 +136,22 @@ class LocalModelDownloader(
                         }
                     }
 
-                    val expectedSha = entry.sha256
-                    if (expectedSha != null) {
-                        _state.value = ModelDownloadState.Verifying(entry.id)
-                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                            staged.delete()
-                            val reason = "SHA-256 checksum mismatch"
-                            Log.w("Model checksum mismatch for ${entry.id}")
-                            _state.value = ModelDownloadState.Failed(entry.id, reason)
-                            return@withLock Result.failure(IOException(reason))
-                        }
+                    if (sizeLimitExceeded) {
+                        staged.delete()
+                        val reason = "Download exceeded expected size"
+                        Log.w("Model download for ${entry.id} exceeded $maxWriteBytes bytes")
+                        _state.value = ModelDownloadState.Failed(entry.id, reason)
+                        return@withLock Result.failure(IOException(reason))
+                    }
+
+                    _state.value = ModelDownloadState.Verifying(entry.id)
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                        staged.delete()
+                        val reason = "SHA-256 checksum mismatch"
+                        Log.w("Model checksum mismatch for ${entry.id}")
+                        _state.value = ModelDownloadState.Failed(entry.id, reason)
+                        return@withLock Result.failure(IOException(reason))
                     }
 
                     val promoted = modelStore.promoteStagedFile(staged, entry.displayName, catalogId = entry.id)
@@ -158,8 +186,14 @@ class LocalModelDownloader(
         }
     }
 
+    private fun failBeforeDownload(entry: AiModelCatalogEntry, error: Exception): Result<File> {
+        _state.value = ModelDownloadState.Failed(entry.id, error.message ?: error.javaClass.simpleName)
+        return Result.failure(error)
+    }
+
     companion object {
         private const val BUFFER_SIZE = 64 * 1024
+        private const val DEFAULT_MAX_UNKNOWN_SIZE_BYTES = 1024L * 1024L * 1024L
         private const val PROGRESS_EMIT_STEP_BYTES = 256L * 1024L
         private const val BYTES_PER_MB = 1024L * 1024L
 

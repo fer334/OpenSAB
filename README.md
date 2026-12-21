@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Free, open-source Android app for Honda motorcycles with Bluetooth.</strong><br />
-  Music, Google Maps turns, calls, messages, local ride logging, offline AI, crash alerts and garage webhooks — controlled from your handlebar.<br />
+  Music, turn-by-turn guidance, calls, messages, local ride logging, offline AI, crash alerts and garage webhooks — controlled from your handlebar.<br />
   No account. No cloud. No ads.
 </p>
 
@@ -47,7 +47,7 @@ Controlled from your left handlebar switch, with voice and sound cues through yo
 | Feature | What it does |
 |---|---|
 | **Music** | Shows the current track, play/pause, skip and handlebar volume for any Android media player (Spotify, Tidal, YouTube Music, podcasts...). Optional auto-start on connect and auto-pause on disconnect |
-| **Navigation** | Next **Google Maps** turn arrow and distance on the dash, plus voice destination search. *(The bike's cluster itself only displays turn prompts, not a full map)* |
+| **Navigation** | Turn arrows and distances from **Google Maps**, **Organic Maps**, and **CoMaps** on the dash. Voice destination search launches **Google Maps**. *(The bike's cluster itself only displays turn prompts, not a full map)* |
 | **Calls** | Caller ID on the dash with answer and decline from the handlebar; call starred contacts or dial by voice |
 | **Messages** | WhatsApp, Telegram, Signal and SMS shown on the dash and read aloud in your helmet; reply by voice or with quick replies |
 | **Weather** | Current conditions and the next few hours from Open-Meteo |
@@ -77,7 +77,7 @@ OpenSAB is ridden daily on a **2024 Honda CB650R** (5" colour TFT) with a Google
 
 **Requirements:**
 - **Android 8.0 or newer**, 64-bit (`arm64-v8a`), with Bluetooth. No iOS version.
-- **Google Maps** for turn-by-turn navigation (Waze and other navigation apps are not supported).
+- **Google Maps**, **Organic Maps**, or **CoMaps** for turn-by-turn guidance. Starting a route by destination requires **Google Maps**.
 
 Tried it on your bike? A quick [compatibility report](../../issues/new/choose) helps a lot, even if it just works. See the [Compatible Bikes](../../wiki/Compatible-Bikes) list in the wiki.
 
@@ -115,6 +115,7 @@ Once installed, OpenSAB checks for new official releases automatically when you 
 - **Something not working?** Check [Troubleshooting](../../wiki/Troubleshooting) and the [FAQ](../../wiki/FAQ), or [open an issue](../../issues/new/choose).
 - **How do I navigate from the handlebar?** Read [Using The Cluster](../../wiki/Using-The-Cluster).
 - **Questions, ideas & feedback:** join [Discussions](../../discussions).
+- **Using another navigation or music app?** [Open an app support request](../../issues/new?template=app_support_request.yml).
 - **Testing on another Honda?** A [compatibility report](../../issues/new/choose) helps even when everything works. If something fails, a session log from one connection helps fix it — [Contributing Traces](../../wiki/Contributing-Traces) explains how to export one cleanly.
 
 Developers will find the architecture, build instructions and full Bluetooth protocol documentation in the [wiki](../../wiki).

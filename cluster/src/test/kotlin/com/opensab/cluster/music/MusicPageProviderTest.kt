@@ -30,7 +30,7 @@ class MusicPageProviderTest {
             metadata = TrackMetadata(title = "Bohemian Rhapsody", artist = "Queen"),
             status = PlaybackStatus.PLAYING
         )
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         val frame = provider.render(requestId = 42)
         assertTrue(frame is ProjectionFrame.LiveScreen)
@@ -43,7 +43,7 @@ class MusicPageProviderTest {
     @Test
     fun `back button toggles play pause without popping the page`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         val action = provider.onInput(FunctionId.BACK)
         assertEquals(NavigationAction.None, action)
@@ -53,7 +53,7 @@ class MusicPageProviderTest {
     @Test
     fun `select button skips to next track without popping the page`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         val action = provider.onInput(FunctionId.SELECT)
         assertEquals(NavigationAction.None, action)
@@ -63,7 +63,7 @@ class MusicPageProviderTest {
     @Test
     fun `previous and next buttons adjust volume without changing navigation stack`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         val prevAction = provider.onInput(FunctionId.PREVIOUS)
         assertEquals(NavigationAction.None, prevAction)
@@ -77,7 +77,7 @@ class MusicPageProviderTest {
     @Test
     fun `menu button resets to the root menu`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         val action = provider.onInput(FunctionId.MENU)
         assertEquals(NavigationAction.Reset, action)
@@ -86,7 +86,7 @@ class MusicPageProviderTest {
     @Test
     fun `dedicated volume buttons adjust volume`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         provider.onInput(FunctionId.VOLUME_UP)
         assertEquals(1, musicManager.volUpCalls)
@@ -101,7 +101,7 @@ class MusicPageProviderTest {
     @Test
     fun `retains state on resume`() {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         assertEquals(ResumeBehavior.RETAIN, provider.onResumeBehavior)
     }
@@ -203,6 +203,7 @@ class MusicPageProviderTest {
             musicState = musicManager.currentState,
             copy = { "[${it.name}]" },
             volumeControl = volumeControlOn,
+            autoReturnTimeout = musicAutoReturnOff,
             musicManager = musicManager
         )
 
@@ -218,7 +219,7 @@ class MusicPageProviderTest {
             metadata = TrackMetadata(title = "Bohemian Rhapsody", artist = "Queen"),
             status = status
         )
-        return MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager).mirror()
+        return MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager).mirror()
     }
 
     private fun MirrorPage.zone(slot: MirrorSlot): MirrorAction =
@@ -227,7 +228,7 @@ class MusicPageProviderTest {
     @Test
     fun `speech emits MUSIC_LIVE once on mount and does not emit on subsequent state changes`() = runTest {
         val musicManager = RecordingMusicManager()
-        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val provider = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         provider.speech.test {
             assertEquals(listOf(SpeechRequest(SpeechToken.MUSIC_LIVE)), awaitItem())

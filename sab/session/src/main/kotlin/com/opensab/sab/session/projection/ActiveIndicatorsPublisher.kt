@@ -47,6 +47,7 @@ class ActiveIndicatorsPublisher(
      * and a monitor cannot be held across a suspension point.
      */
     private val writeOrder = Mutex()
+    @Volatile private var suppressed = false
 
     private val _state = MutableStateFlow<Set<ActiveIndicator>>(emptySet())
 
@@ -76,13 +77,24 @@ class ActiveIndicatorsPublisher(
                 next.takeIf { it != projected }
             } ?: return@withLock
 
+            if (suppressed) return@withLock
             Log.d("Active indicators changed to 0x%02X (%s)", mask, active)
             project(mask)
         }
     }
 
     /** Reasserts the current mask in the same write order as indicator changes. */
-    suspend fun refresh() = writeOrder.withLock { project(mask) }
+    suspend fun refresh() = writeOrder.withLock {
+        if (!suppressed) project(mask)
+    }
+
+    suspend fun setSuppressed(suppressed: Boolean) = writeOrder.withLock {
+        this.suppressed = suppressed
+        if (!suppressed) {
+            projected = null
+            project(mask)
+        }
+    }
 
     private suspend fun project(mask: Int) {
         projected = screenProjector.updateActiveIndicators(mask)
@@ -94,6 +106,7 @@ class ActiveIndicatorsPublisher(
     /** Drops every indicator without writing to the cluster; used when the session ends. */
     fun clear() {
         synchronized(active) {
+            suppressed = false
             active.clear()
             lastMask = 0
             projected = 0

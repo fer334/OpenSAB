@@ -34,7 +34,7 @@ class MusicPageProviderInputTest {
         val mediaAdapter = MockMediaControllerAdapter()
 
         val musicManager: MusicManager = DefaultMusicManager(mediaAdapter)
-        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicManager)
+        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
 
         // Set active track
         mediaAdapter.setTrack(TrackMetadata("Yesterday", "The Beatles"))
@@ -67,7 +67,7 @@ class MusicPageProviderInputTest {
     @Test
     fun handlebarVolumeKeysDoNothingWhileHandlebarVolumeControlIsOff() = testScope.runTest {
         val musicManager = RecordingMusicManager()
-        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, MutableStateFlow(false), musicManager)
+        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, MutableStateFlow(false), musicAutoReturnOff, musicManager)
 
         listOf(FunctionId.PREVIOUS, FunctionId.VOLUME_UP, FunctionId.NEXT, FunctionId.VOLUME_DOWN)
             .forEach { musicPage.onInput(it) }
@@ -79,7 +79,7 @@ class MusicPageProviderInputTest {
     fun turningHandlebarVolumeControlBackOnTakesEffectOnTheNextPress() = testScope.runTest {
         val musicManager = RecordingMusicManager()
         val control = MutableStateFlow(false)
-        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, control, musicManager)
+        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, control, musicAutoReturnOff, musicManager)
 
         musicPage.onInput(FunctionId.VOLUME_UP)
         control.value = true
@@ -91,7 +91,7 @@ class MusicPageProviderInputTest {
     @Test
     fun muteStillTogglesWhileHandlebarVolumeControlIsOff() = testScope.runTest {
         val musicManager = RecordingMusicManager()
-        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, MutableStateFlow(false), musicManager)
+        val musicPage = MusicPageProvider(musicManager.currentState, englishClusterText, MutableStateFlow(false), musicAutoReturnOff, musicManager)
 
         musicPage.onInput(FunctionId.VOLUME_MUTE)
 

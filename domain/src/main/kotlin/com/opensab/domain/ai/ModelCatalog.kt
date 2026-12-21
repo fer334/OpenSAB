@@ -84,6 +84,21 @@ object AiModelCatalog {
 
     val entries: List<AiModelCatalogEntry> = listOf(ASSIST_MODEL)
 
+    /**
+     * True only for an HTTPS asset under [ALLOWED_RELEASE_URL_PREFIX] with no query, fragment,
+     * whitespace, backslash or (possibly percent-encoded) dot segment that could climb out of it.
+     */
+    fun isAllowedDownloadUrl(url: String): Boolean {
+        if (!url.startsWith(ALLOWED_RELEASE_URL_PREFIX)) return false
+        val suffix = url.substring(ALLOWED_RELEASE_URL_PREFIX.length)
+        if (suffix.isEmpty()) return false
+        if (suffix.any { it.isWhitespace() || it.isISOControl() || it in FORBIDDEN_URL_CHARS }) return false
+        if ('%' in suffix) return false
+        return suffix.split('/').none { it.isEmpty() || it == "." || it == ".." }
+    }
+
+    private val FORBIDDEN_URL_CHARS = setOf('?', '#', '\\')
+
     fun promptFormatFor(catalogId: String?): PromptFormat {
         if (catalogId == null) return PromptFormat.ASSIST_V1
         entries.firstOrNull { it.id == catalogId }?.let { return it.promptFormat }

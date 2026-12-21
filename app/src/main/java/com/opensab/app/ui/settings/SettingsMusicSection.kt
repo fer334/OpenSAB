@@ -3,6 +3,7 @@ package com.opensab.app.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -48,6 +50,7 @@ import com.opensab.app.R
 import com.opensab.app.source.music.exposesBrowseTree
 import com.opensab.domain.music.MediaLibraryNode
 import com.opensab.domain.settings.AppSettings
+import com.opensab.domain.settings.MusicAutoReturn
 import com.opensab.domain.settings.MuteAction
 
 @Composable
@@ -127,6 +130,12 @@ internal fun MusicSection(
                 })
             }
         )
+        MusicAutoReturnSelector(
+            selectedSeconds = MusicAutoReturn.normalize(settings.musicAutoReturnSeconds),
+            onSelect = { seconds ->
+                onIntent(SettingsUiIntent.UpdateSettings { it.copy(musicAutoReturnSeconds = seconds) })
+            }
+        )
         SettingsSegmentedTabSelector(
             title = stringResource(R.string.settings_mute_action_title),
             subtitle = stringResource(R.string.settings_mute_action_desc),
@@ -159,6 +168,51 @@ internal fun MusicSection(
                 icon = Icons.Default.PlayArrow,
                 onClick = { onIntent(SettingsUiIntent.StartColdStartCountdown) }
             )
+        }
+    }
+}
+
+@Composable
+private fun MusicAutoReturnSelector(
+    selectedSeconds: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.settings_music_auto_return_title),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = stringResource(R.string.settings_music_auto_return_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MusicAutoReturn.OPTIONS_SECONDS.forEach { option ->
+                FilterChip(
+                    selected = selectedSeconds == option,
+                    onClick = { onSelect(option) },
+                    label = {
+                        Text(
+                            if (option == MusicAutoReturn.OFF_SECONDS) {
+                                stringResource(R.string.settings_music_auto_return_off)
+                            } else {
+                                stringResource(R.string.settings_music_auto_return_option, option)
+                            }
+                        )
+                    }
+                )
+            }
         }
     }
 }

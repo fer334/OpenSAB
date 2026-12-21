@@ -1,8 +1,16 @@
 package com.opensab.cluster
 
+import com.opensab.cluster.nav.NavigationPageProvider
+import com.opensab.cluster.text.englishClusterText
+import com.opensab.domain.nav.NavigationNotification
+import com.opensab.domain.nav.OrganicMapsReader
 import com.opensab.sab.protocol.assignment.ColorId
 import com.opensab.sab.protocol.projection.IconId
+import com.opensab.sab.protocol.projection.ProjectionFrame
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -173,6 +181,25 @@ class LiveScreenPresetsContentIconTest {
         "navVoice listening",
         "navVoice starting"
     )
+
+    @Test
+    fun navigationWithoutARecognizedArrowEncodesDistanceWithoutAnIconTint() {
+        for (arrow in listOf(null, "unrecognized_arrow")) {
+            val instruction = requireNotNull(OrganicMapsReader.read(NavigationNotification.fromExtras(
+                packageName = "app.comaps",
+                arrow = arrow,
+                text = mapOf(NavigationNotification.EXTRA_TITLE to "200\u00A0m")::get,
+                int = { null }
+            )))
+            val page = NavigationPageProvider(MutableStateFlow(instruction), englishClusterText, null, null)
+            val frame = page.render(1) as ProjectionFrame.LiveScreen
+            assertEquals(IconId.IC_NONE, frame.contentIconId)
+            assertNull(frame.contentIconTintColorId)
+            assertEquals("200\u00A0m", frame.contentTextLine1)
+            val expected = byteArrayOf(0x06, 0x00, 0x06, 0x32, 0x30, 0x30, 0xC2.toByte(), 0xA0.toByte(), 0x6D, 0x00, 0x00)
+            assertArrayEquals(expected, frame.encode().takeLast(expected.size).toByteArray())
+        }
+    }
 
     @Test
     fun `should never send a content icon together with a second content line`() {

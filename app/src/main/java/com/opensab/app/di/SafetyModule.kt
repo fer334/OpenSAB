@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.opensab.app.source.safety.AndroidAccelerometerSource
 import com.opensab.app.source.weather.AndroidLocationSource
@@ -70,6 +71,7 @@ object SafetyModule {
             smsSender = smsSender,
             cuePlayer = cuePlayer,
             currentSettings = { latestSettings.value },
+            clockMillis = SystemClock::elapsedRealtime,
             lastKnownPosition = {
                 resolveSosPosition(
                     cachedFixes = { readCachedLocations(appContext) },

@@ -36,9 +36,8 @@ sealed interface PostedOutcome {
  * Posts each listened notification to the call, message and navigation buses. The listener
  * translates and logs; every decision about where a notification goes is taken here.
  *
- * **Owner of the unknown-arrow run** ([arrows]) **and of [unreadableKeys]**, both held for this
- * dispatcher's life. One dispatcher serves one `OpenSabNotificationListenerService` and is fed from
- * its main thread only, so neither is synchronised.
+ * **Owner of [arrowsByPackage], [activeNavigationKey] and [unreadableKeys].**
+ * One dispatcher serves one listener and is fed from its main thread only.
  *
  * @param interceptNavigation the rider's "Intercept GPS Notifications", read on every notification.
  *   Off, a navigation notification is dropped and the maneuver on the cluster is retired.
@@ -50,7 +49,7 @@ class NotificationDispatcher<I : Any, A : Any>(
     private val callBus: CallNotificationBus,
     private val messageBus: MessageNotificationBus,
     private val navigationBus: NavigationNotificationBus,
-    private val arrows: ArrowRecognizer,
+    private val arrowReferences: (String) -> Map<String, ArrowBits>,
     private val interceptNavigation: () -> Boolean,
     private val sendIntent: (I) -> Unit,
     private val sendReply: suspend (packageName: String, action: A, text: String) -> Boolean
@@ -58,6 +57,8 @@ class NotificationDispatcher<I : Any, A : Any>(
 
     /** Navigation keys already reported unreadable; a key leaves it when its notification is removed. */
     private val unreadableKeys = mutableSetOf<String>()
+    private val arrowsByPackage = mutableMapOf<String, ArrowRecognizer>()
+    private var activeNavigationKey: String? = null
 
     /** [drawArrow] is called only for a navigation notification: drawing the large icon costs. */
     fun onPosted(notification: ListenedNotification<I, A>, drawArrow: () -> ArrowBits?): PostedOutcome {
@@ -86,14 +87,20 @@ class NotificationDispatcher<I : Any, A : Any>(
 
             NotificationRoute.NAVIGATION -> {
                 if (!interceptNavigation()) {
+                    activeNavigationKey = null
                     navigationBus.post(null)
                     return PostedOutcome.Ignored
                 }
-                val reader = NavigationReaders.readerFor(notification.packageName) ?: return PostedOutcome.Ignored
+                val packageName = notification.packageName
+                val reader = NavigationReaders.readerFor(packageName) ?: return PostedOutcome.Ignored
+                val arrows = arrowsByPackage.getOrPut(packageName) {
+                    ArrowRecognizer { arrowReferences(packageName) }
+                }
                 val arrow = arrows.recognize(drawArrow())
                 val name = (arrow as? ArrowRecognition.Known)?.match?.name
                 val instruction = reader.read(notification.toNavigationNotification(name))
                     ?: return PostedOutcome.UnreadableNavigation(arrow, unreadableKeys.add(notification.key))
+                activeNavigationKey = notification.key
                 navigationBus.post(instruction)
                 PostedOutcome.Navigation(arrow, instruction)
             }
@@ -120,7 +127,10 @@ class NotificationDispatcher<I : Any, A : Any>(
         callBus.post(CallNotificationEvent.Removed(notification.key))
         unreadableKeys.remove(notification.key)
         when (route) {
-            NotificationRoute.NAVIGATION -> navigationBus.post(null)
+            NotificationRoute.NAVIGATION -> if (activeNavigationKey == null || activeNavigationKey == notification.key) {
+                activeNavigationKey = null
+                navigationBus.post(null)
+            }
             NotificationRoute.MESSAGE -> messageBus.post(MessageNotificationEvent.Removed(notification.key))
             NotificationRoute.CALL, NotificationRoute.IGNORE -> Unit
         }
@@ -134,6 +144,8 @@ class NotificationDispatcher<I : Any, A : Any>(
 
     fun onListenerDisconnected() {
         unreadableKeys.clear()
+        arrowsByPackage.clear()
+        activeNavigationKey = null
         navigationBus.post(null)
         messageBus.post(MessageNotificationEvent.ListenerDisconnected)
         callBus.post(CallNotificationEvent.ListenerDisconnected)

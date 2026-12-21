@@ -8,6 +8,7 @@ import com.opensab.cluster.message.MessagePageProvider
 import com.opensab.cluster.message.MessageReplyPageProvider
 import com.opensab.cluster.music.MusicPageProvider
 import com.opensab.cluster.music.VolumePageProvider
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.nav.NavMenuPageProvider
 import com.opensab.cluster.nav.NavVoiceSearchPageProvider
@@ -55,7 +56,7 @@ class PageProviderResumeBehaviorTest {
         )
         assertEquals(ResumeBehavior.RETAIN, rootMenu.onResumeBehavior)
 
-        val music = MusicPageProvider(MutableStateFlow(MusicState(TrackMetadata("", ""), PlaybackStatus.NONE)), englishClusterText, volumeControlOn, musicManager = null)
+        val music = MusicPageProvider(MutableStateFlow(MusicState(TrackMetadata("", ""), PlaybackStatus.NONE)), englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager = null)
         assertEquals(ResumeBehavior.RETAIN, music.onResumeBehavior)
 
         val volume = VolumePageProvider(MutableStateFlow(VolumeLevel(5, false)), englishClusterText, volumeControlOn, volumeSource = null)

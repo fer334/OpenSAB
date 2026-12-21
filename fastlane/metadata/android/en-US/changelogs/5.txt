@@ -1,0 +1,5 @@
+- Turn-by-turn guidance from Organic Maps and CoMaps.
+- More reliable eCall/SOS and local garage webhooks.
+- Backup for the on-device AI model.
+- Music returns to the root menu automatically.
+- Silent update notice after the ride.

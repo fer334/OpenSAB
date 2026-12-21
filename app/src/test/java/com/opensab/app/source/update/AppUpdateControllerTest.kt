@@ -9,7 +9,9 @@ import com.opensab.domain.update.AppUpdateError
 import com.opensab.domain.update.AppUpdateException
 import com.opensab.domain.update.AppUpdateRepository
 import com.opensab.domain.update.AppUpdateState
+import com.opensab.domain.update.AppUpdateStore
 import com.opensab.domain.update.AppVersion
+import com.opensab.domain.update.FakeAppUpdateStore
 import com.opensab.domain.update.GitHubReleaseParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -450,18 +452,101 @@ class AppUpdateControllerTest {
         assertEquals(AppUpdateState.Available(rel, dismissed = true), controller.state.value)
     }
 
+    @Test
+    fun defaultThrottleIsOneDay() {
+        assertEquals(24L * 60L * 60L * 1000L, AppUpdateController.DEFAULT_CHECK_THROTTLE_MILLIS)
+    }
+
+    @Test
+    fun persistedThrottleSurvivesANewControllerInstance() = runTest {
+        var now = 100_000_000L
+        val store = FakeAppUpdateStore()
+        val repo = FakeUpdateRepository(Result.success(null))
+        val first = createController(repository = repo, nowMillis = { now }, store = store)
+
+        first.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals(1, repo.calls)
+        assertEquals(now, store.lastCheck)
+
+        // The process dies and comes back an hour later with a brand new controller.
+        now += 60L * 60L * 1000L
+        val second = createController(repository = repo, nowMillis = { now }, store = store)
+        second.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals("A restart must not reset the daily throttle", 1, repo.calls)
+
+        now += AppUpdateController.DEFAULT_CHECK_THROTTLE_MILLIS
+        second.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals(2, repo.calls)
+    }
+
+    @Test
+    fun clockSetBackwardsDoesNotBlockTheCheck() = runTest {
+        val store = FakeAppUpdateStore(lastCheck = 500_000_000L)
+        val repo = FakeUpdateRepository(Result.success(null))
+        val controller = createController(repository = repo, nowMillis = { 400_000_000L }, store = store)
+
+        controller.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+
+        assertEquals(1, repo.calls)
+        assertEquals(400_000_000L, store.lastCheck)
+    }
+
+    @Test
+    fun failedCheckDoesNotConsumeTheThrottle() = runTest {
+        var now = 100_000_000L
+        val store = FakeAppUpdateStore()
+        val repo = FakeUpdateRepository(Result.failure(AppUpdateException(AppUpdateError.Network, "offline")))
+        val controller = createController(repository = repo, nowMillis = { now }, store = store)
+
+        controller.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals(1, repo.calls)
+        assertEquals(0L, store.lastCheck)
+
+        now += 60_000L
+        repo.nextResult = Result.success(release())
+        controller.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals(2, repo.calls)
+        assertEquals(now, store.lastCheck)
+        assertEquals(AppUpdateState.Available(release()), controller.state.value)
+    }
+
+    @Test
+    fun manualCheckBypassesTheThrottleAndRecordsASuccessfulCheck() = runTest {
+        val now = 100_000_000L
+        val store = FakeAppUpdateStore(lastCheck = now - 1_000L)
+        val repo = FakeUpdateRepository(Result.success(null))
+        val controller = createController(repository = repo, nowMillis = { now }, store = store)
+
+        controller.checkNow()
+        runCurrent()
+        assertEquals(1, repo.calls)
+        assertEquals(now, store.lastCheck)
+
+        controller.checkOnStartupIfEligible(isRiding = false)
+        runCurrent()
+        assertEquals(1, repo.calls)
+    }
+
     private fun TestScope.createController(
         repository: AppUpdateRepository = FakeUpdateRepository(Result.success(null)),
         downloader: AppUpdateDownloader = FakeUpdateDownloader { _, _, _ -> Result.success(File("/tmp/x.apk")) },
         settingsRepository: SettingsRepository = FakeSettingsRepository(AppSettings(autoCheckUpdates = true)),
         nowMillis: () -> Long = { 10_000L },
         throttleMillis: Long = AppUpdateController.DEFAULT_CHECK_THROTTLE_MILLIS,
+        store: AppUpdateStore = FakeAppUpdateStore(),
     ) = AppUpdateController(
         repository = repository,
         downloader = downloader,
         settingsRepository = settingsRepository,
         installedVersion = AppVersion(1, 0, 2),
         scope = backgroundScope,
+        store = store,
         nowMillis = nowMillis,
         checkThrottleMillis = throttleMillis,
     )

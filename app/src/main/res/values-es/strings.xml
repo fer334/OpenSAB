@@ -218,6 +218,10 @@
     <string name="settings_auto_pause_desc">Corta la música automáticamente al desconectar la motocicleta</string>
     <string name="settings_handlebar_volume_title">Control de volumen en manillar</string>
     <string name="settings_handlebar_volume_desc">Permite que los botones de volumen de la piña ajusten el volumen del teléfono</string>
+    <string name="settings_music_auto_return_title">Volver al menú automáticamente</string>
+    <string name="settings_music_auto_return_desc">Sale de la pantalla de música y vuelve al menú principal tras un tiempo sin pulsar botones.</string>
+    <string name="settings_music_auto_return_off">Apagado</string>
+    <string name="settings_music_auto_return_option">%1$d s</string>
     <string name="settings_mute_action_title">Acción de silencio</string>
     <string name="settings_mute_action_desc">Comportamiento del botón de silencio del manillar</string>
     <string name="settings_mute_action_pause_label">Pausar música</string>
@@ -238,7 +242,7 @@
 
     <string name="settings_category_navigation">Navegación GPS (Turn-by-Turn)</string>
     <string name="settings_intercept_gps_title">Interceptar notificaciones GPS</string>
-    <string name="settings_intercept_gps_desc">Lee las indicaciones giro a giro de Google Maps para el cuadro</string>
+    <string name="settings_intercept_gps_desc">Lee las indicaciones giro a giro de Google Maps, Organic Maps y CoMaps para el cuadro</string>
 
     <string name="settings_category_messages">Mensajes</string>
     <string name="settings_inbound_messages_title">Mensajes entrantes</string>
@@ -982,6 +986,7 @@
     <string name="settings_safety_simulation_desc">Prueba la cuenta atrás y los tonos de aviso sin enviar ningún SMS real.</string>
     <string name="settings_safety_simulate_button">Simular alerta (sin SMS)</string>
     <string name="settings_safety_cancel_countdown">Cancelar alerta simulada (%ds)</string>
+    <string name="settings_safety_sending_sos">Enviando SOS de emergencia</string>
     <string name="settings_safety_cancel_real_countdown">Cancelar SOS de emergencia (%ds)</string>
 
     <string name="settings_hub_garage_title">Garaje y webhooks</string>
@@ -1067,7 +1072,11 @@
     <string name="update_action_try_again">Reintentar</string>
 
     <string name="update_auto_check_title">Buscar automáticamente</string>
-    <string name="update_auto_check_desc">Comprueba GitHub Releases al abrir la app cuando no estás conectado a la moto</string>
+    <string name="update_auto_check_desc">Comprueba GitHub Releases al abrir la app o al desconectarte tras una ruta, como mucho una vez al día y nunca mientras conduces</string>
+    <string name="update_channel_name">Actualizaciones de la app</string>
+    <string name="update_channel_desc">Un aviso silencioso cuando sale una nueva versión de OpenSAB</string>
+    <string name="update_notification_title">OpenSAB %1$s disponible</string>
+    <string name="update_notification_text">Toca para ver las novedades y actualizar.</string>
 
     <string name="update_error_network">No se pudo conectar con GitHub. Revisa tu conexión a internet e inténtalo de nuevo.</string>
     <string name="update_error_http">GitHub devolvió HTTP %d. Inténtalo de nuevo más tarde.</string>

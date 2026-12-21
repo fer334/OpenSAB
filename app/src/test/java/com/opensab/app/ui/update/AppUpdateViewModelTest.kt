@@ -4,6 +4,8 @@ import android.content.Intent
 import app.cash.turbine.test
 import com.opensab.app.source.update.ApkInstaller
 import com.opensab.app.source.update.AppUpdateController
+import com.opensab.app.source.update.AppUpdateNotifier
+import com.opensab.app.source.update.RecordingUpdatePoster
 import com.opensab.app.ui.MainDispatcherRule
 import com.opensab.domain.settings.AppSettings
 import com.opensab.domain.settings.FakeSettingsRepository
@@ -13,6 +15,7 @@ import com.opensab.domain.update.AppUpdateDownloader
 import com.opensab.domain.update.AppUpdateRepository
 import com.opensab.domain.update.AppUpdateState
 import com.opensab.domain.update.AppVersion
+import com.opensab.domain.update.FakeAppUpdateStore
 import com.opensab.domain.update.GitHubReleaseParser
 import com.opensab.sab.protocol.vehicle.DestinationId
 import com.opensab.sab.protocol.vehicle.SwitchType
@@ -189,18 +192,73 @@ class AppUpdateViewModelTest {
         assertTrue(vm.uiState.value.isConnectedToBike)
     }
 
+    @Test
+    fun openSheetCancelsAStandingUpdateNotice() = runTest {
+        val poster = RecordingUpdatePoster()
+        val vm = createViewModel(poster = poster)
+
+        vm.openSheet()
+
+        assertTrue(vm.uiState.value.isSheetOpen)
+        assertEquals(1, poster.cancels)
+    }
+
+    @Test
+    fun openSheetFromNotificationChecksAgainOnAColdStart() = runTest {
+        val repo = CountingUpdateRepo(Result.success(sampleRelease))
+        val poster = RecordingUpdatePoster()
+        val vm = createViewModel(repository = repo, poster = poster)
+        assertEquals(AppUpdateState.Idle, vm.uiState.value.updateState)
+
+        vm.openSheetFromNotification()
+        runCurrent()
+
+        assertEquals(1, repo.calls)
+        assertTrue(vm.uiState.value.isSheetOpen)
+        assertEquals(AppUpdateState.Available(sampleRelease), vm.uiState.value.updateState)
+        assertTrue(poster.cancels >= 1)
+    }
+
+    @Test
+    fun openSheetFromNotificationSkipsTheNetworkWhenTheReleaseIsAlreadyKnown() = runTest {
+        val repo = CountingUpdateRepo(Result.success(sampleRelease))
+        val vm = createViewModel(repository = repo)
+        vm.checkNow()
+        runCurrent()
+        assertEquals(1, repo.calls)
+
+        vm.openSheetFromNotification()
+        runCurrent()
+
+        assertEquals(1, repo.calls)
+        assertTrue(vm.uiState.value.isSheetOpen)
+        assertEquals(AppUpdateState.Available(sampleRelease), vm.uiState.value.updateState)
+    }
+
     private fun TestScope.createViewModel(
         repository: AppUpdateRepository = CountingUpdateRepo(Result.success(null)),
         downloader: AppUpdateDownloader = InstantDownloader(File("/tmp/test.apk")),
         settingsRepository: SettingsRepository = FakeSettingsRepository(AppSettings(autoCheckUpdates = true)),
         sessions: SabSessions = FakeSabSessions(),
         installer: FakeApkInstaller = FakeApkInstaller(canInstall = true),
+        poster: RecordingUpdatePoster = RecordingUpdatePoster(),
     ): AppUpdateViewModel {
+        val store = FakeAppUpdateStore()
         val controller = AppUpdateController(
             repository = repository,
             downloader = downloader,
             settingsRepository = settingsRepository,
             installedVersion = AppVersion(1, 0, 2),
+            scope = backgroundScope,
+            store = store,
+        )
+        val notifier = AppUpdateNotifier(
+            controller = controller,
+            sabSessions = sessions,
+            settingsRepository = settingsRepository,
+            store = store,
+            isAppResumed = { true },
+            poster = poster,
             scope = backgroundScope,
         )
         return mainDispatcherRule.register(
@@ -209,6 +267,7 @@ class AppUpdateViewModelTest {
                 apkInstaller = installer,
                 settingsRepository = settingsRepository,
                 sabSessions = sessions,
+                updateNotifier = notifier,
             )
         ).also { vm ->
             backgroundScope.launch(mainDispatcherRule.testDispatcher) { vm.uiState.collect {} }

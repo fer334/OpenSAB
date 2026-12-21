@@ -1,4 +1,5 @@
 package com.opensab.cluster
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.domain.audio.NoAudioFocus
 import com.opensab.cluster.text.englishPresentation
@@ -88,6 +89,7 @@ class PageProviderFactoryIdentityTest {
         sentLinger = sentLinger,
         rootMenuEntries = allRootMenuEntries(),
         handlebarVolumeControl = volumeControlOn,
+        musicAutoReturnTimeout = musicAutoReturnOff,
         inboundCallMode = callMode,
         inboundMessageMode = messageMode,
         presentation = presentation,

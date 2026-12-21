@@ -13,6 +13,7 @@ import com.opensab.cluster.music.MusicErrorPageProvider
 import com.opensab.cluster.music.MusicLoadingPageProvider
 import com.opensab.cluster.music.MusicPageProvider
 import com.opensab.cluster.music.VolumePageProvider
+import com.opensab.cluster.music.musicAutoReturnOff
 import com.opensab.cluster.music.volumeControlOn
 import com.opensab.cluster.nav.NavMenuPageProvider
 import com.opensab.cluster.nav.NavVoiceSearchPageProvider
@@ -172,7 +173,7 @@ class PageProviderConstructionContractTest {
                 doubles = RecordingDoubles(music = musicManager),
                 clockReads = { 0 }
             ) {
-                MusicPageProvider(musicState, englishClusterText, volumeControlOn, musicManager)
+                MusicPageProvider(musicState, englishClusterText, volumeControlOn, musicAutoReturnOff, musicManager)
             },
 
             ConstructionScenario("VolumePageProvider",

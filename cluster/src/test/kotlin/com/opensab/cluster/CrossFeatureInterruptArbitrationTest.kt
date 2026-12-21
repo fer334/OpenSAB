@@ -71,6 +71,7 @@ class CrossFeatureInterruptArbitrationTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = cuePlayer,
+            clockMillis = { 0L },
             currentSettings = { CrashAlertSettings(enabled = true, emergencyContactPhone = "+34600111222", countdownSeconds = 15) },
         ).apply { attach(scope) }
 
@@ -226,6 +227,7 @@ class CrossFeatureInterruptArbitrationTest {
                 override suspend fun send(recipientNumber: String, text: String) = true
             },
             cuePlayer = MockCuePlayer(),
+            clockMillis = { testScope.testScheduler.currentTime },
             currentSettings = { CrashAlertSettings(countdownSeconds = 15) },
         ).apply { attach(backgroundScope) }
         val crashPage = CrashCountdownPageProvider(crashController)

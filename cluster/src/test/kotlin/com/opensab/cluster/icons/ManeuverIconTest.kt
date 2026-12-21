@@ -49,7 +49,7 @@ class ManeuverIconTest {
             ManeuverType.DESTINATION to IconId.DA_TURN_ARRIVE,
             ManeuverType.DESTINATION_LEFT to IconId.DA_TURN_ARRIVE_LEFT,
             ManeuverType.DESTINATION_RIGHT to IconId.DA_TURN_ARRIVE_RIGHT,
-            ManeuverType.UNKNOWN to IconId.DA_TURN_STRAIGHT
+            ManeuverType.UNKNOWN to null
         )
 
         expected.forEach { (maneuver, iconId) ->
