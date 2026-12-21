@@ -143,6 +143,7 @@ class SessionHarness(
     reconnect: ReconnectPolicy = ReconnectPolicy.NONE,
     /** Where the ride log writes; a fresh temporary directory unless the test reads it. */
     val rideRoot: File = Files.createTempDirectory("rides").toFile().apply { deleteOnExit() },
+    crashClockMillis: () -> Long = { 0L },
 ) {
 
     // --- Platform leaves -----------------------------------------------------------------------
@@ -334,7 +335,7 @@ class SessionHarness(
     val crashAlertController = com.opensab.cluster.safety.CrashAlertController(
         smsSender = smsSender,
         cuePlayer = wrappedCuePlayer,
-        clockMillis = { 0L },
+        clockMillis = crashClockMillis,
         currentSettings = { latestSafetySettings.value },
     )
 

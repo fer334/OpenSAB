@@ -9,6 +9,7 @@ import com.opensab.sab.protocol.crypto.SabCrypto
 import com.opensab.sab.protocol.projection.CommandId
 import com.opensab.sab.protocol.projection.ReceiptStatus
 import com.opensab.sab.session.ble.MockGattTransport
+import kotlinx.coroutines.delay
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.spec.RSAPublicKeySpec
@@ -118,6 +119,9 @@ class BtuSimulator(
 
     /** MENU and LIVE_SCREEN only: what the rider actually sees. */
     fun baseFrames(): List<WireFrame> = frames.filter { it.commandId == CommandId.MYSTERY_BOX.value }
+
+    /** Simulated time between accepting a projection write and returning its Receipt. */
+    var projectionReceiptDelayMs: Long = 0
 
     /** Status the BTU answers with. Override to reject a frame, optionally at an offset. */
     var receiptStatusFor: (WireFrame) -> Int = { ReceiptStatus.SUCCESS.code }
@@ -259,6 +263,7 @@ class BtuSimulator(
         }
 
         if (commandId in silentCommands) return
+        delay(projectionReceiptDelayMs)
 
         val status = receiptStatusFor(frame)
         val errorPosition = receiptErrorPositionFor(frame)
