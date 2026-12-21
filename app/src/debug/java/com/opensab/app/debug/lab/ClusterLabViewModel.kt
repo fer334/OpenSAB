@@ -48,6 +48,8 @@ data class ClusterLabUiState(
     val canStart: Boolean
         get() = preflight.ready && !isActiveRun && (!recordVideo || (cameraPermissionGranted && cameraState.bound))
 
+    val standalone: LabExtension? get() = extensions.singleOrNull()?.takeIf { it.isStandalone }
+
     val estimatedTxCount: Int
         get() = profile.nominalTx + extensions.sumOf { it.nominalTx }
 
@@ -76,6 +78,12 @@ class ClusterLabViewModel @Inject constructor(
 ) : ViewModel() {
 
     val cameraController = ClusterLabCameraController()
+    val overlayStep = runner.overlayGuide.step
+    val overlayResume = runner.overlayResume
+
+    fun answerOverlay(step: LabOverlayStep, result: LabStepResult) {
+        runner.overlayGuide.answer(step, result)
+    }
 
     private val _uiState = MutableStateFlow(ClusterLabUiState())
     val uiState: StateFlow<ClusterLabUiState> = _uiState.asStateFlow()
@@ -92,21 +100,21 @@ class ClusterLabViewModel @Inject constructor(
                 cameraController.state
             ) { sessionState, grant, progress, cameraState ->
                 val connectedName = (sessionState as? SabSessionState.Connected)?.vehicle?.displayName
-                _uiState.value.copy(
-                    cameraState = cameraState,
-                    preflight = runner.checkPreflight(),
-                    connectedVehicleName = connectedName,
-                    screenGrant = grant,
-                    progress = progress
-                )
-            }.collect { updated ->
-                _uiState.value = updated
-            }
+                _uiState.update { current ->
+                    current.copy(
+                        cameraState = cameraState,
+                        preflight = runner.checkPreflight(current.standalone),
+                        connectedVehicleName = connectedName,
+                        screenGrant = grant,
+                        progress = progress
+                    )
+                }
+            }.collect {}
         }
         viewModelScope.launch {
             while (true) {
                 delay(PREFLIGHT_POLL_MS)
-                _uiState.update { it.copy(preflight = runner.checkPreflight()) }
+                _uiState.update { it.copy(preflight = runner.checkPreflight(_uiState.value.standalone)) }
             }
         }
     }
@@ -123,8 +131,12 @@ class ClusterLabViewModel @Inject constructor(
     fun toggleExtension(extension: LabExtension) {
         if (_uiState.value.isActiveRun) return
         _uiState.update { current ->
-            val next = if (extension in current.extensions) current.extensions - extension else current.extensions + extension
-            current.copy(extensions = next)
+            val next = when {
+                extension in current.extensions -> current.extensions - extension
+                extension.isStandalone -> setOf(extension)
+                else -> current.extensions.filterNot { it.isStandalone }.toSet() + extension
+            }
+            current.copy(extensions = next, preflight = runner.checkPreflight(next.singleOrNull()?.takeIf { it.isStandalone }))
         }
     }
 
@@ -143,16 +155,19 @@ class ClusterLabViewModel @Inject constructor(
             handoverCoordinator.requestClusterHandover().onFailure { error ->
                 Timber.w(error, "Cluster handover request from lab failed")
             }
-            _uiState.update { it.copy(preflight = runner.checkPreflight()) }
+            _uiState.update { it.copy(preflight = runner.checkPreflight(_uiState.value.standalone)) }
         }
     }
 
-    fun startRun() {
+    fun startRun(resume: Boolean = false) {
         val current = _uiState.value
-        if (!current.canStart || liveLinkHolder.current == null) return
+        if (!current.canStart || liveLinkHolder.current == null || runJob?.isActive == true) return
         _uiState.update { it.copy(videoWarning = null, shareError = null) }
 
-        val config = LabRunConfig.forProfile(current.profile, current.extensions).copy(dwellMs = current.dwellMs)
+        val config = LabRunConfig.forProfile(current.profile, current.extensions).copy(
+            dwellMs = current.dwellMs,
+            overlayResume = overlayResume.value.takeIf { resume }
+        )
         val outputRoot = outputRootDir()
         val withVideo = current.recordVideo && current.cameraPermissionGranted && current.cameraState.bound
 
@@ -207,6 +222,7 @@ class ClusterLabViewModel @Inject constructor(
                         }
                     }
                 },
+                requestHandover = handoverCoordinator::requestClusterHandover,
                 onAfterWireReleased = {
                     if (videoStarted) {
                         val finalizedOk = cameraController.stopRecordingAndAwaitFinalize(FINALIZE_TIMEOUT_MS)
@@ -242,7 +258,7 @@ class ClusterLabViewModel @Inject constructor(
     }
 
     fun onActivityStoppedWhileRunning() {
-        if (_uiState.value.isActiveRun && _uiState.value.cameraState.recording) {
+        if (_uiState.value.isActiveRun && (_uiState.value.cameraState.recording || _uiState.value.standalone == LabExtension.OPT_HANDOVER_NATIVE_OVERLAY)) {
             runner.stop()
         }
     }

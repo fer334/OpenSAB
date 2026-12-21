@@ -7,6 +7,12 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application>
         <!-- Headless cold start test harness (do not fire while connected to motorcycle):
              adb shell am broadcast -p com.opensab.debug -a com.opensab.debug.TRIGGER_PLAY -->

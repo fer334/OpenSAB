@@ -84,4 +84,17 @@
     <string name="debug_lab_summary_output">Saved in %1$s</string>
     <string name="debug_lab_share_chooser_title">Share run summary</string>
     <string name="debug_lab_share_failed">Could not prepare the summary archive.</string>
+    <string name="debug_lab_ext_passive">Passive GATT capture</string>
+    <string name="debug_lab_ext_overlay">Guided native overlay handover</string>
+    <string name="debug_lab_standalone">Standalone run</string>
+    <string name="debug_lab_overlay_stationary">Do this while stopped</string>
+    <string name="debug_lab_overlay_resume">Continue after reconnecting</string>
+    <string name="debug_lab_overlay_oil">Turn the ignition on with the engine off. Confirm the oil warning is visible.</string>
+    <string name="debug_lab_overlay_dismiss">Dismiss the oil warning with the handlebar control.</string>
+    <string name="debug_lab_overlay_engine">Start the engine with the ignition still on.</string>
+    <string name="debug_lab_overlay_right">Hold the right handlebar control for 2–3 seconds.</string>
+    <string name="debug_lab_overlay_request">Confirm that the warning is clear to request the screen again.</string>
+    <string name="debug_lab_overlay_done">Done</string>
+    <string name="debug_lab_overlay_skip">Skip</string>
+    <string name="debug_lab_preflight_retry_active">Wait a few seconds after connecting</string>
 </resources>

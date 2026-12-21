@@ -24,6 +24,7 @@ class LabArtifactWriter(val runDir: File) : Closeable {
     private val cameraLock = Any()
     private var probes: BufferedWriter? = null
     private var camera: BufferedWriter? = null
+    private var gatt: BufferedWriter? = null
     @Volatile private var closed = false
 
     init {
@@ -77,6 +78,16 @@ class LabArtifactWriter(val runDir: File) : Closeable {
         }
     }
 
+    fun appendGattEvent(event: LabCameraEvent) {
+        synchronized(cameraLock) {
+            if (closed) return
+            val writer = gatt ?: open("gatt_passive.jsonl").also { gatt = it }
+            writer.write(json.encodeToString(LabCameraEvent.serializer(), event))
+            writer.newLine()
+            writer.flush()
+        }
+    }
+
     fun writeSummary(summary: LabSummaryRecord) {
         writeAtomically(File(runDir, SUMMARY), prettyJson.encodeToString(LabSummaryRecord.serializer(), summary))
     }
@@ -90,6 +101,8 @@ class LabArtifactWriter(val runDir: File) : Closeable {
         synchronized(cameraLock) {
             camera?.close()
             camera = null
+            gatt?.close()
+            gatt = null
         }
     }
 

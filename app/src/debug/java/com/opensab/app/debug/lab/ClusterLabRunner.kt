@@ -7,6 +7,7 @@ import com.opensab.logging.Log
 import com.opensab.logging.journal.JournalReader
 import com.opensab.logging.journal.OpenJournalSnapshot
 import com.opensab.sab.protocol.input.DashboardMode
+import com.opensab.sab.protocol.input.InputSource
 import com.opensab.sab.protocol.input.HandlebarEvent
 import com.opensab.sab.protocol.projection.RequestIdGenerator
 import com.opensab.sab.session.LiveSessionLink
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -86,6 +88,10 @@ class ClusterLabRunner(
         wireGuard, { SystemClock.elapsedRealtimeNanos() }, { System.currentTimeMillis() }, Dispatchers.IO
     )
 
+    val overlayGuide = LabOverlayGuide()
+    private val _overlayResume = MutableStateFlow<LabOverlayResume?>(null)
+    val overlayResume = _overlayResume.asStateFlow()
+
     private val running = AtomicBoolean(false)
     private val activeRun = AtomicReference<ActiveRun?>(null)
     private val _progress = MutableStateFlow(LabProgress.Idle)
@@ -104,18 +110,23 @@ class ClusterLabRunner(
         }
     }
 
-    fun checkPreflight(): PreflightStatus {
+    fun checkPreflight(standalone: LabExtension? = null): PreflightStatus {
         val blockers = mutableListOf<PreflightBlocker>()
         if (running.get() || wireGuard.isHeld) blockers += PreflightBlocker.ALREADY_RUNNING
         val link = liveLinkHolder.current
         when {
-            link == null || link.session.isClosed -> blockers += PreflightBlocker.NO_SESSION
+            link == null || link.session.isClosed || link.session.connected == null -> blockers += PreflightBlocker.NO_SESSION
             link.transport.connectionState.value !is BleConnectionState.Connected ->
                 blockers += PreflightBlocker.BLE_DISCONNECTED
         }
-        if (inputDispatcher.screenGrant.value != ScreenGrant.CONFIRMED) {
+        if (standalone != null && wireGuard.isSabModeRetryActive) {
+            blockers += PreflightBlocker.SAB_MODE_RETRY_ACTIVE
+        }
+        if (standalone == null && inputDispatcher.screenGrant.value != ScreenGrant.CONFIRMED) {
             blockers += PreflightBlocker.NOT_CONFIRMED_SAB_MODE
-        } else if (!baseStateManager.isReadyForLab()) {
+        } else if (standalone != LabExtension.OPT_GATT_PASSIVE_SNIFF &&
+            !baseStateManager.isReadyForLab(requireConfirmedGrant = standalone == null)
+        ) {
             blockers += PreflightBlocker.ENGINE_BUSY
         }
         return PreflightStatus(blockers)
@@ -144,9 +155,12 @@ class ClusterLabRunner(
         onCameraEventSinkReady: (((LabCameraEvent) -> Unit)?) -> Unit = {},
         onRunDirReady: (suspend (File) -> Unit)? = null,
         onBeforeReleaseAfterRun: (suspend () -> Unit)? = null,
-        onAfterWireReleased: (suspend () -> Unit)? = null
+        onAfterWireReleased: (suspend () -> Unit)? = null,
+        requestHandover: (suspend () -> Result<Unit>)? = null
     ): LabProgress {
-        val preflight = checkPreflight()
+        require(config.extensions.none { it.isStandalone } || config.standalone != null)
+        require(config.standalone != LabExtension.OPT_HANDOVER_NATIVE_OVERLAY || requestHandover != null)
+        val preflight = checkPreflight(config.standalone)
         if (!preflight.ready) return blocked(preflight.blockers)
         if (!running.compareAndSet(false, true)) return blocked(listOf(PreflightBlocker.ALREADY_RUNNING))
         val run = ActiveRun()
@@ -161,6 +175,7 @@ class ClusterLabRunner(
                     onRunDirReady = onRunDirReady,
                     onBeforeReleaseAfterRun = onBeforeReleaseAfterRun,
                     onAfterWireReleased = onAfterWireReleased,
+                    requestHandover = requestHandover,
                     run = run
                 )
             }
@@ -220,7 +235,8 @@ class ClusterLabRunner(
         val journalSnapshot: OpenJournalSnapshot?,
         val run: ActiveRun,
         val tally: Tally = Tally(),
-        val cleanupErrors: MutableList<String> = mutableListOf()
+        val cleanupErrors: MutableList<String> = mutableListOf(),
+        val overlaySteps: MutableList<String> = mutableListOf()
     )
 
     private suspend fun execute(
@@ -231,6 +247,7 @@ class ClusterLabRunner(
         onRunDirReady: (suspend (File) -> Unit)?,
         onBeforeReleaseAfterRun: (suspend () -> Unit)?,
         onAfterWireReleased: (suspend () -> Unit)?,
+        requestHandover: (suspend () -> Result<Unit>)?,
         run: ActiveRun
     ): LabProgress {
         val link = liveLinkHolder.current ?: return blocked(listOf(PreflightBlocker.NO_SESSION))
@@ -239,7 +256,7 @@ class ClusterLabRunner(
         val startMonoNs = monoClockNs()
         val runId = uniqueRunId(outputRoot, formatUtc(startWallMs, "yyyyMMdd-HHmmss"))
         val runDir = File(outputRoot, runId)
-        val plan = LabProbeCatalog.build(config, runId.takeLast(4))
+        val plan = if (config.standalone == null) LabProbeCatalog.build(config, runId.takeLast(4)) else emptyList()
         val remaining = LongArray(plan.size + 1)
         for (i in plan.indices.reversed()) remaining[i] = remaining[i + 1] + plan[i].dwellMs
         val ctx = Context(
@@ -268,11 +285,17 @@ class ClusterLabRunner(
             }
         }
 
+        val passive = config.standalone == LabExtension.OPT_GATT_PASSIVE_SNIFF
+        val guided = config.standalone == LabExtension.OPT_HANDOVER_NATIVE_OVERLAY
         val token = try {
-            wireGuard.acquire(
+            if (passive) {
+                wireGuard.checkStandaloneAdmission(link)
+                null
+            } else wireGuard.acquire(
                 link,
                 onPriorityInterrupt = { run.abort(LabAbortReason.PRIORITY_INTERRUPT) },
-                onSessionClosed = { run.abort(LabAbortReason.SESSION_CLOSED) }
+                onSessionClosed = { run.abort(LabAbortReason.SESSION_CLOSED) },
+                requireConfirmedGrant = !guided
             )
         } catch (failure: Throwable) {
             val callerCancelled = failure.isCancellationOfTheCaller()
@@ -290,10 +313,17 @@ class ClusterLabRunner(
         }
 
         try {
+            ctx.tally.videoRecorded = ctx.videoClock?.isRecording == true
             publish(ctx, LabRunState.RUNNING)
             coroutineScope {
                 val monitors = launch(start = CoroutineStart.UNDISPATCHED) { monitor(ctx) }
-                val work = launch { executePlan(ctx, token) }
+                val work = launch {
+                    when {
+                        passive -> executePassiveGatt(ctx)
+                        guided -> executeOverlay(ctx, checkNotNull(token), checkNotNull(requestHandover))
+                        else -> executePlan(ctx, checkNotNull(token))
+                    }
+                }
                 run.work.set(work)
                 if (run.abortReason.get() != null) work.cancel()
                 work.join()
@@ -314,18 +344,154 @@ class ClusterLabRunner(
             link.transport.connectionState.first { it !is BleConnectionState.Connected }
             ctx.run.abort(LabAbortReason.BLE_DISCONNECTED)
         }
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            inputDispatcher.screenGrant.first { it == ScreenGrant.NONE }
-            ctx.run.abort(LabAbortReason.HU_MODE_RETURNED)
-        }
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            inputDispatcher.events.filterIsInstance<HandlebarEvent.ModeChanged>().first { it.mode == DashboardMode.HU_MODE }
-            ctx.run.abort(LabAbortReason.HU_MODE_RETURNED)
+        if (ctx.config.standalone == null) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                inputDispatcher.screenGrant.first { it == ScreenGrant.NONE }
+                ctx.run.abort(LabAbortReason.HU_MODE_RETURNED)
+            }
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                inputDispatcher.events.filterIsInstance<HandlebarEvent.ModeChanged>().first { it.mode == DashboardMode.HU_MODE }
+                ctx.run.abort(LabAbortReason.HU_MODE_RETURNED)
+            }
         }
         launch {
             while (liveLinkHolder.current === link) delay(linkPollMs)
             ctx.run.abort(LabAbortReason.SESSION_REPLACED)
         }
+    }
+
+    private suspend fun executePassiveGatt(ctx: Context) {
+        ctx.tally.currentSuite = LabSuiteId.OPT_GATT_PASSIVE_SNIFF
+        publish(ctx, LabRunState.RUNNING)
+        val inventory = ctx.link.transport.gattInventorySnapshot()
+        val budgetMs = ctx.config.maxDurationSeconds * 1_000L - LabRunConfig.TIME_BUDGET_RESERVE_MS
+        if (withTimeoutOrNull(budgetMs) {
+            capturePassiveGatt(LabWireGuard.passive(ctx.link.transport), inventory) { event, detail ->
+                ctx.writer.appendGattEvent(LabCameraEvent(event, monoClockNs(), detail = detail))
+            }
+            true
+        } == null) ctx.run.abort(LabAbortReason.TIME_BUDGET_EXCEEDED)
+    }
+
+    private suspend fun executeOverlay(
+        ctx: Context,
+        token: LabWireGuard.Token,
+        requestHandover: suspend () -> Result<Unit>
+    ) {
+        _overlayResume.value = null
+        ctx.config.overlayResume?.let { recordOverlay(ctx, "OVERLAY_RESUMED", it.previousRunId) }
+        val first = ctx.config.overlayResume?.step ?: LabOverlayStep.OIL_WARNING
+        val budgetMs = ctx.config.maxDurationSeconds * 1_000L - LabRunConfig.TIME_BUDGET_RESERVE_MS
+        if (withTimeoutOrNull(budgetMs) {
+            overlayGuide.run(first) { step, awaitDecision ->
+                measureOverlayStep(ctx, token, step, awaitDecision, requestHandover)
+            }
+            true
+        } == null) ctx.run.abort(LabAbortReason.TIME_BUDGET_EXCEEDED)
+    }
+
+    private suspend fun measureOverlayStep(
+        ctx: Context,
+        token: LabWireGuard.Token,
+        step: LabOverlayStep,
+        awaitDecision: suspend () -> LabStepResult,
+        requestHandover: suspend () -> Result<Unit>
+    ) = coroutineScope {
+        val modeBefore = inputDispatcher.currentMode.value
+        val modes = mutableListOf<Pair<Long, DashboardMode>>()
+        val buttons = mutableListOf<String>()
+        val frames = mutableListOf<ProbeOutcome>()
+        val startedAt = monoClockNs()
+        var sampler: Job? = null
+        val samplingFinished = AtomicBoolean(false)
+        var requestAt: Long? = null
+        var receipt: String? = null
+        var result: LabStepResult? = null
+        recordOverlay(ctx, "OVERLAY_STEP_START", "${step.name} mode=$modeBefore")
+        val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+            inputDispatcher.events.collect { event ->
+                val now = monoClockNs()
+                when (event) {
+                    is HandlebarEvent.ModeChanged -> {
+                        modes += now to event.mode
+                        val hex = if (event.mode == DashboardMode.SAB_MODE) "09" else "0a"
+                        recordOverlay(ctx, "OVERLAY_MODE", "${step.name} 0x$hex ${event.mode}", now)
+                    }
+                    is HandlebarEvent.ButtonPressed -> if (event.source == InputSource.HANDLEBAR) {
+                        val button = "${event.functionId.name}(0x${event.functionId.value.toString(16)})"
+                        buttons += button
+                        recordOverlay(ctx, "OVERLAY_BUTTON", "${step.name} $button", now)
+                    }
+                }
+            }
+        }
+        suspend fun sampleMenu(count: Int) {
+            repeat(count) { index ->
+                if (samplingFinished.get()) return
+                val started = monoClockNs()
+                val probe = LabProbeCatalog.overlayMenu(ctx.runId.takeLast(4), step, index == 0)
+                frames += send(ctx, token, probe, ctx.tally.completed).outcome
+                waitUntil(started + NS_PER_MS * 1_000)
+            }
+        }
+
+        try {
+            when (step) {
+                LabOverlayStep.OIL_WARNING -> {
+                    result = awaitDecision()
+                    if (result == LabStepResult.DONE) {
+                        requestAt = monoClockNs()
+                        val probe = LabProbe(
+                            suite = LabSuiteId.OPT_HANDOVER_NATIVE_OVERLAY,
+                            label = "OIL_WARNING REQUEST_SAB_MODE",
+                            slot = null,
+                            dwellMs = 0
+                        ) { id -> byteArrayOf(REQUEST_SAB_MODE.toByte(), id.toByte()) }
+                        receipt = send(ctx, token, probe, ctx.tally.completed).outcome.name
+                        sampleMenu(10)
+                    }
+                }
+                LabOverlayStep.REQUEST_AGAIN -> {
+                    result = awaitDecision()
+                    if (result == LabStepResult.DONE) {
+                        wireGuard.releaseControlPointForHandover(token)
+                        requestAt = monoClockNs()
+                        receipt = requestHandover().fold({ "ACK" }, { "FAILED(${it.javaClass.simpleName})" })
+                        delay(5_000)
+                    }
+                }
+                else -> {
+                    sampler = launch { sampleMenu((step.timeoutMs / 1_000).toInt() + 2) }
+                    result = awaitDecision()
+                    if (result == LabStepResult.DONE) delay(2_000)
+                    samplingFinished.set(true)
+                    sampler.join()
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                sampler?.cancelAndJoin()
+                listener.cancelAndJoin()
+                val signal = modes.firstOrNull { (at, mode) ->
+                    (requestAt == null || at >= checkNotNull(requestAt)) && mode == DashboardMode.SAB_MODE
+                }
+                val latency = signal?.let { (at, _) -> (at - (requestAt ?: startedAt)) / NS_PER_MS }
+                val reason = ctx.run.abortReason.get()
+                val summary = "${step.name} result=${result ?: "INTERRUPTED"} abort=$reason " +
+                    "mode=$modeBefore->${inputDispatcher.currentMode.value} 0x09=${signal != null} " +
+                    "latencyMs=$latency requestReceipt=$receipt buttons=$buttons " +
+                    "framesOK=${frames.count { it == ProbeOutcome.ACK }} framesKO=${frames.count { it != ProbeOutcome.ACK }}"
+                ctx.overlaySteps += summary
+                recordOverlay(ctx, "OVERLAY_STEP_RESULT", summary)
+                if (reason in setOf(LabAbortReason.BLE_DISCONNECTED, LabAbortReason.SESSION_CLOSED, LabAbortReason.SESSION_REPLACED)) {
+                    _overlayResume.value = LabOverlayResume(ctx.runId, step)
+                }
+            }
+        }
+    }
+
+    private fun recordOverlay(ctx: Context, event: String, detail: String, at: Long = monoClockNs()) {
+        ctx.writer.appendCameraEvent(LabCameraEvent(event, at, detail = detail))
     }
 
     private suspend fun executePlan(ctx: Context, token: LabWireGuard.Token) {
@@ -342,18 +508,18 @@ class ClusterLabRunner(
                 return
             }
             val sent = send(ctx, token, probe, index)
-            when (sent?.outcome) {
+            when (sent.outcome) {
                 ProbeOutcome.TIMEOUT -> {
                     consecutiveTimeouts++
                     if (consecutiveTimeouts >= 2) {
                         val golden = LabProbeCatalog.goldenControl(probe.suite, ctx.config.dwellMs)
                         val control = send(ctx, token, golden, index)
-                        if (control?.outcome != ProbeOutcome.ACK) {
+                        if (control.outcome != ProbeOutcome.ACK) {
                             ctx.run.abort(LabAbortReason.BTU_UNRESPONSIVE)
                             return
                         }
                         consecutiveTimeouts = 0
-                        waitUntil(control.txMonoNs + golden.dwellMs * NS_PER_MS)
+                        control.txMonoNs?.let { waitUntil(it + golden.dwellMs * NS_PER_MS) }
                     }
                 }
                 ProbeOutcome.TRANSPORT_ERROR -> {
@@ -363,18 +529,20 @@ class ClusterLabRunner(
                 ProbeOutcome.ACK, ProbeOutcome.NACK -> consecutiveTimeouts = 0
                 else -> Unit
             }
-            if (sent != null) waitUntil(sent.txMonoNs + probe.dwellMs * NS_PER_MS)
+            sent.txMonoNs?.let { waitUntil(it + probe.dwellMs * NS_PER_MS) }
         }
     }
 
-    private class Sent(val outcome: ProbeOutcome, val txMonoNs: Long)
+    private class Sent(val outcome: ProbeOutcome, val txMonoNs: Long?)
 
-    /** One probe on the wire, or its skip, recorded before and after. `null` when nothing was sent. */
-    private suspend fun send(ctx: Context, token: LabWireGuard.Token, probe: LabProbe, index: Int): Sent? {
+    /** One probe on the wire, or its skip, recorded before and after. */
+    private suspend fun send(ctx: Context, token: LabWireGuard.Token, probe: LabProbe, index: Int): Sent {
         val tally = ctx.tally
         val requestId = requestIdGenerator.nextId()
         val payload = probe.buildPayload(requestId)
-        val command = LabRawFrameCodec.requireLabCommand(payload)
+        val command = if (probe.suite == LabSuiteId.OPT_HANDOVER_NATIVE_OVERLAY &&
+            payload.contentEquals(byteArrayOf(REQUEST_SAB_MODE.toByte(), requestId.toByte()))
+        ) REQUEST_SAB_MODE else LabRawFrameCodec.requireLabCommand(payload)
         val seq = ++tally.seq
         tally.currentSuite = probe.suite
         tally.currentLabel = probe.label
@@ -406,7 +574,7 @@ class ClusterLabRunner(
             tally.completed++
             tally.count(probe.suite, skip, null)
             publish(ctx, LabRunState.RUNNING, index + 1)
-            return null
+            return Sent(skip, null)
         }
 
         ctx.writer.appendProbe(base)
@@ -414,7 +582,11 @@ class ClusterLabRunner(
         val txMonoNs = monoClockNs()
         var error: String? = null
         val response: RawControlPointResponse? = try {
-            controlPointGateway.dispatchRaw(token.lease, command, requestId, payload)
+            if (probe.suite == LabSuiteId.OPT_HANDOVER_NATIVE_OVERLAY && command != REQUEST_SAB_MODE) {
+                controlPointGateway.dispatchRaw(token.lease, command, requestId, payload, timeoutMs = 750L)
+            } else {
+                controlPointGateway.dispatchRaw(token.lease, command, requestId, payload)
+            }
         } catch (failure: Throwable) {
             if (failure.isCancellationOfTheCaller()) throw failure
             error = failure.javaClass.simpleName + (failure.message?.let { ": $it" } ?: "")
@@ -463,6 +635,7 @@ class ClusterLabRunner(
         if (raw == null || raw.isEmpty()) return true
         val declared = raw[0].toInt() and 0xFF
         val needed = when (command) {
+            REQUEST_SAB_MODE -> return true
             LabRawFrameCodec.CMD_MYSTERY_BOX -> VehicleCapabilities.CAP_MYSTERY_BOX
             LabRawFrameCodec.CMD_POP_UP -> VehicleCapabilities.CAP_POP_UP_DISPLAY
             LabRawFrameCodec.CMD_ACTIVE_INDICATORS -> VehicleCapabilities.CAP_INDICATOR
@@ -618,7 +791,9 @@ class ClusterLabRunner(
             videoRecorded = ctx.tally.videoRecorded,
             sessionSnapshotSaved = snapshotSaved,
             cleanupDismissSent = cleanupDismissSent,
-            cleanupErrors = ctx.cleanupErrors.toList()
+            cleanupErrors = ctx.cleanupErrors.toList(),
+            overlaySteps = ctx.overlaySteps.toList(),
+            previousRunId = ctx.config.overlayResume?.previousRunId
         )
     }
 
@@ -647,7 +822,7 @@ class ClusterLabRunner(
             lastTxHex = tally.lastTxHex,
             lastRxHex = tally.lastRxHex,
             elapsedMs = elapsedMs(ctx),
-            etaMs = nextIndex?.let { ctx.remainingDwellMs[it] } ?: _progress.value.etaMs.takeIf { state == LabRunState.RUNNING },
+            etaMs = nextIndex?.let { ctx.remainingDwellMs.getOrNull(it) } ?: _progress.value.etaMs.takeIf { state == LabRunState.RUNNING },
             abortReason = ctx.run.abortReason.get(),
             outputDirPath = ctx.runDir.absolutePath
         )
@@ -664,6 +839,7 @@ class ClusterLabRunner(
         SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(epochMs))
 
     companion object {
+        private const val REQUEST_SAB_MODE = 0x0A
         const val ATT_OVERHEAD = 3
         const val HOOK_TIMEOUT_MS = 2_000L
         const val LINK_POLL_MS = 50L

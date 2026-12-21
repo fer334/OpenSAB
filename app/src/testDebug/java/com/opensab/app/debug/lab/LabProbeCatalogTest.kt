@@ -41,6 +41,16 @@ class LabProbeCatalogTest {
     }
 
     @Test
+    fun occupiedSecondLineAlwaysHasFirstLine() {
+        for (config in allConfigs) {
+            for (probe in plan(config)) {
+                val view = LabRawFrameCodec.parseMysteryBox(probe.buildPayload(1)) ?: continue
+                assertFalse(probe.label, !view.line2.isNullOrEmpty() && view.line1.isNullOrEmpty())
+            }
+        }
+    }
+
+    @Test
     fun noLiveOrMenuFrameCombinesContentIconWithSecondLine() {
         for (config in allConfigs) {
             for (probe in plan(config)) {

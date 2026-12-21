@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_lab_ext_passive">Captura GATT pasiva</string>
+    <string name="debug_lab_ext_overlay">Cesión de pantalla con aviso nativo</string>
+    <string name="debug_lab_standalone">Prueba independiente</string>
+    <string name="debug_lab_overlay_stationary">Haz esto parado</string>
+    <string name="debug_lab_overlay_resume">Continuar tras reconectar</string>
+    <string name="debug_lab_overlay_oil">Da contacto con el motor parado. Confirma que se ve el aviso de aceite.</string>
+    <string name="debug_lab_overlay_dismiss">Quita el aviso con el mando.</string>
+    <string name="debug_lab_overlay_engine">Arranca el motor sin quitar el contacto.</string>
+    <string name="debug_lab_overlay_right">Mantén pulsado a la derecha durante 2–3 segundos.</string>
+    <string name="debug_lab_overlay_request">Confirma que el aviso ya no está para volver a pedir la pantalla.</string>
+    <string name="debug_lab_overlay_done">Hecho</string>
+    <string name="debug_lab_overlay_skip">Saltar</string>
+    <string name="debug_lab_preflight_retry_active">Espera unos segundos tras conectar</string>
+</resources>

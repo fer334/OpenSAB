@@ -10,10 +10,13 @@ import com.opensab.sab.session.SabSession
 import com.opensab.sab.session.ble.BleConnectionState
 import com.opensab.sab.session.ble.GattTransport
 import com.opensab.sab.session.coroutines.isCancellationOfTheCaller
+import com.opensab.sab.session.input.SabModeRetry
 import com.opensab.sab.session.projection.ActiveIndicatorsPublisher
 import com.opensab.sab.session.projection.ControlPointGateway
 import com.opensab.sab.session.projection.ControlPointLease
 import com.opensab.sab.session.projection.RawControlPointResponse
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
@@ -37,7 +40,8 @@ class LabWireGuard @Inject constructor(
     private val controlPointGateway: ControlPointGateway,
     private val verboseLoggingOverride: VerboseLoggingOverride,
     private val liveLinkHolder: LiveSessionLinkHolder,
-    private val requestIdGenerator: RequestIdGenerator
+    private val requestIdGenerator: RequestIdGenerator,
+    private val sabModeRetry: SabModeRetry
 ) {
 
     class Token internal constructor(
@@ -65,11 +69,22 @@ class LabWireGuard @Inject constructor(
     private val activeToken = AtomicReference<Token?>(null)
 
     val isHeld: Boolean get() = held.get()
+    val isSabModeRetryActive: Boolean get() = sabModeRetry.isWindowOpen
+
+    internal fun checkStandaloneAdmission(link: LiveSessionLink) {
+        if (link.session.isClosed || link.session.connected == null) throw AcquireException("NO_SESSION")
+        if (liveLinkHolder.current !== link) throw AcquireException("SESSION_REPLACED")
+        if (link.transport.connectionState.value !is BleConnectionState.Connected) {
+            throw AcquireException("BLE_DISCONNECTED")
+        }
+        if (isSabModeRetryActive) throw AcquireException(PreflightBlocker.SAB_MODE_RETRY_ACTIVE.name)
+    }
 
     suspend fun acquire(
         link: LiveSessionLink,
         onPriorityInterrupt: () -> Unit,
-        onSessionClosed: () -> Unit = {}
+        onSessionClosed: () -> Unit = {},
+        requireConfirmedGrant: Boolean = true
     ): Token {
         if (!held.compareAndSet(false, true)) throw AcquireException("ALREADY_HELD")
         val session = link.session
@@ -83,7 +98,8 @@ class LabWireGuard @Inject constructor(
             if (liveLinkHolder.current !== link) throw AcquireException("SESSION_REPLACED")
 
             session.confined {
-                if (!baseStateManager.isReadyForLab()) throw AcquireException("ENGINE_BUSY")
+                if (!requireConfirmedGrant) checkStandaloneAdmission(link)
+                if (!baseStateManager.isReadyForLab(requireConfirmedGrant)) throw AcquireException("ENGINE_BUSY")
                 baseStateManager.setSuspended(true, onPriorityInterrupt)
                 engineSuspended = true
             }
@@ -112,6 +128,11 @@ class LabWireGuard @Inject constructor(
             Log.w(failure, "Cluster lab could not take session #%d", session.id)
             throw failure
         }
+    }
+
+    /** Allows the normal handover path to request the screen while the engine remains suspended. */
+    fun releaseControlPointForHandover(token: Token) {
+        check(activeToken.get() === token && controlPointGateway.releaseExclusive(token.lease))
     }
 
     suspend fun release(token: Token, dismissModalIfNeeded: Boolean): ReleaseReport {
@@ -175,7 +196,21 @@ class LabWireGuard @Inject constructor(
         }
     }
 
+    /** A capability with no characteristic write or raw transport access. */
+    interface PassiveGatt {
+        suspend fun read(service: UUID, characteristic: UUID): Result<ByteArray>
+        fun observe(service: UUID, characteristic: UUID, armed: suspend () -> Unit): Flow<ByteArray>
+    }
+
     companion object {
+        internal fun passive(transport: GattTransport): PassiveGatt = object : PassiveGatt {
+            override suspend fun read(service: UUID, characteristic: UUID) =
+                transport.readCharacteristic(service, characteristic)
+
+            override fun observe(service: UUID, characteristic: UUID, armed: suspend () -> Unit) =
+                transport.observeNotifications(service, characteristic, armed)
+        }
+
         const val OWNER_ID = "ClusterHardwareLab"
         const val CLOSE_HOOK = "cluster-lab-guard"
     }

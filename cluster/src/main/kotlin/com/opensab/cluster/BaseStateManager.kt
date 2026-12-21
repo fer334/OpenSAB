@@ -132,8 +132,8 @@ class BaseStateManager(
     private var suspended = false
     private var onPriorityInterrupt: (() -> Unit)? = null
 
-    fun isReadyForLab(): Boolean =
-        grant == ScreenGrant.CONFIRMED && interruptingPage == null &&
+    fun isReadyForLab(requireConfirmedGrant: Boolean = true): Boolean =
+        (!requireConfirmedGrant || grant == ScreenGrant.CONFIRMED) && interruptingPage == null &&
             !popupManager.hasActiveOrPendingWork && stack.peek() !is WorkingPage
 
     /** Call inside session.confined so the engine owns suspension and mount changes together. */

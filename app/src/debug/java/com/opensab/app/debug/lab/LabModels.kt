@@ -20,7 +20,11 @@ enum class LabExtension(val nominalTx: Int) {
     INDICATORS_RESERVED(14),
     ATLAS_UNKNOWN(528),
     COLORS_UNASSIGNED(15),
-    ACTIONS_SAMPLE(52)
+    ACTIONS_SAMPLE(52),
+    OPT_GATT_PASSIVE_SNIFF(0),
+    OPT_HANDOVER_NATIVE_OVERLAY(0);
+
+    val isStandalone: Boolean get() = this == OPT_GATT_PASSIVE_SNIFF || this == OPT_HANDOVER_NATIVE_OVERLAY
 }
 
 enum class LabSuiteId {
@@ -41,6 +45,8 @@ enum class LabSuiteId {
     OPT_ATLAS_UNKNOWN,
     OPT_COLORS_UNASSIGNED,
     OPT_ACTIONS_SAMPLE,
+    OPT_GATT_PASSIVE_SNIFF,
+    OPT_HANDOVER_NATIVE_OVERLAY,
 
     /** The DismissModal the wire guard sends on the way out, recorded like any other write. */
     CLEANUP
@@ -53,8 +59,11 @@ data class LabRunConfig(
     val dwellMs: Long = 300L,
     /** Hard cap for the whole run; [TIME_BUDGET_RESERVE_MS] of it is kept for a clean exit. */
     val maxDurationSeconds: Int = 390,
-    val dismissDwellMs: Long = 100L
+    val dismissDwellMs: Long = 100L,
+    val overlayResume: LabOverlayResume? = null
 ) {
+    val standalone: LabExtension? get() = extensions.singleOrNull()?.takeIf { it.isStandalone }
+
     init {
         require(dwellMs > 0) { "dwellMs must be positive" }
         require(dismissDwellMs > 0) { "dismissDwellMs must be positive" }
@@ -159,7 +168,7 @@ object LabAbortReason {
     const val CANCELLED = "CANCELLED"
 }
 
-enum class PreflightBlocker { NO_SESSION, BLE_DISCONNECTED, NOT_CONFIRMED_SAB_MODE, ENGINE_BUSY, ALREADY_RUNNING }
+enum class PreflightBlocker { NO_SESSION, BLE_DISCONNECTED, NOT_CONFIRMED_SAB_MODE, SAB_MODE_RETRY_ACTIVE, ENGINE_BUSY, ALREADY_RUNNING }
 
 data class PreflightStatus(val blockers: List<PreflightBlocker>) {
     val ready: Boolean get() = blockers.isEmpty()
@@ -280,5 +289,7 @@ data class LabSummaryRecord(
     val videoRecorded: Boolean,
     val sessionSnapshotSaved: Boolean,
     val cleanupDismissSent: Boolean = false,
-    val cleanupErrors: List<String> = emptyList()
+    val cleanupErrors: List<String> = emptyList(),
+    val overlaySteps: List<String> = emptyList(),
+    val previousRunId: String? = null
 )

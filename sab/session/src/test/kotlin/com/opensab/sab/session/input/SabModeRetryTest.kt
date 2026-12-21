@@ -1,6 +1,7 @@
 package com.opensab.sab.session.input
 
 import com.opensab.sab.protocol.input.DashboardMode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +11,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -47,6 +50,35 @@ class SabModeRetryTest {
     )
 
     // --- Both fallbacks off: what the 5 s retry has always done -------------------------------
+
+    @Test
+    fun windowStaysOpenUntilTheFinalWriteAndFallbackComplete() = runTest {
+        val cluster = Cluster()
+        val retry = SabModeRetry()
+        val finishWrite = CompletableDeferred<Unit>()
+        val window = retry.requestUntilGranted(
+            mode = cluster.mode,
+            modeNotifications = cluster.notifications,
+            scope = backgroundScope,
+            fallbacks = SabModeFallbacks(projectWithoutGrant = true),
+            request = {
+                assertTrue(retry.isWindowOpen)
+                if (++cluster.requests == 2) finishWrite.await()
+            },
+            assumeGranted = {
+                assertTrue(retry.isWindowOpen)
+                cluster.assumed++
+            }
+        )
+
+        advanceTimeBy(5_001)
+        assertEquals(2, cluster.requests)
+        assertTrue(retry.isWindowOpen)
+        finishWrite.complete(Unit)
+        window.join()
+        assertEquals(1, cluster.assumed)
+        assertFalse(retry.isWindowOpen)
+    }
 
     @Test
     fun openingGrantImmediatelyFollowedByHuPreventsRetry() = runTest {

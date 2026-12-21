@@ -90,6 +90,19 @@ object LabProbeCatalog {
         return plan.probes.toList()
     }
 
+    fun overlayMenu(runShort: String, step: LabOverlayStep, firstFrame: Boolean): LabProbe {
+        val anchor = "R$runShort A%02d".format(step.ordinal + 1)
+        return LabProbe(
+            suite = LabSuiteId.OPT_HANDOVER_NATIVE_OVERLAY,
+            label = "${step.name} MENU",
+            slot = "M",
+            dwellMs = 1_000,
+            anchorCode = anchor.takeIf { firstFrame }
+        ) { id ->
+            Menu(headerBg = BLUE, header = text(anchor), line1 = text("OPENSAB LAB")).encode(id)
+        }
+    }
+
     /** A known-good LIVE frame, sent after two consecutive timeouts to tell a dead BTU from a bad probe. */
     fun goldenControl(suite: LabSuiteId, dwellMs: Long): LabProbe = LabProbe(
         suite = suite,
@@ -248,7 +261,7 @@ object LabProbeCatalog {
                 "NO HEADER" to zones.copy(line1 = ref),
                 "SPACE HEADER" to zones.copy(header = text(" "), line1 = ref),
                 "BLANK CENTER" to zones.copy(header = h(4)),
-                "L2 ONLY" to zones.copy(header = h(5), line2 = two),
+                "L2" to zones.copy(header = h(5), line1 = text("L1"), line2 = two),
                 "L1 L2" to zones.copy(header = h(6), line1 = ref, line2 = two),
                 "ICON ONLY" to zones.copy(header = h(7), icon = icon),
                 "ICON L1" to zones.copy(header = h(8), icon = icon, line1 = ref),
@@ -275,7 +288,7 @@ object LabProbeCatalog {
                 "NO HEADER" to base.copy(line1 = ref),
                 "SPACE HEADER" to base.copy(header = text(" "), line1 = ref),
                 "BLANK CENTER" to base.copy(header = m(4)),
-                "L2 ONLY" to base.copy(header = m(5), line2 = two),
+                "L2" to base.copy(header = m(5), line1 = text("L1"), line2 = two),
                 "L1 L2" to base.copy(header = m(6), line1 = ref, line2 = two),
                 "ICON ONLY" to base.copy(header = m(7), icon = icon),
                 "ICON L1" to base.copy(header = m(8), icon = icon, line1 = ref),
@@ -401,7 +414,7 @@ object LabProbeCatalog {
                 live(suite, "LIM L LINE1 $n", Live(header = text("LIM L L1 $n"), line1 = text(pattern(n))))
             }
             for (n in screenLengths) {
-                live(suite, "LIM L LINE2 $n", Live(header = text("LIM L L2 $n"), line2 = text(pattern(n))))
+                live(suite, "LIM L LINE2 $n", Live(header = text("LIM L L2 $n"), line1 = text("LINE ONE"), line2 = text(pattern(n))))
             }
             for (n in screenLengths) {
                 menu(suite, "LIM M HEADER $n", Menu(header = text(pattern(n)), line1 = text("LIM M HDR $n")))
@@ -410,7 +423,7 @@ object LabProbeCatalog {
                 menu(suite, "LIM M LINE1 $n", Menu(header = text("LIM M L1 $n"), line1 = text(pattern(n))))
             }
             for (n in screenLengths) {
-                menu(suite, "LIM M LINE2 $n", Menu(header = text("LIM M L2 $n"), line2 = text(pattern(n))))
+                menu(suite, "LIM M LINE2 $n", Menu(header = text("LIM M L2 $n"), line1 = text("LINE ONE"), line2 = text(pattern(n))))
             }
             for (n in popLengths) {
                 pop(suite, "LIM P TEXT $n", Pop(text = text(pattern(n))))
@@ -431,7 +444,7 @@ object LabProbeCatalog {
                 live(suite, "TINT LINE1 C%02d".format(tint), Live(header = text("TINT L1"), line1 = text("TINT LINE ONE", tint)), colorId = tint)
             }
             for (tint in accentCases) {
-                live(suite, "TINT LINE2 C%02d".format(tint), Live(header = text("TINT L2"), line2 = text("TINT LINE TWO", tint)), colorId = tint)
+                live(suite, "TINT LINE2 C%02d".format(tint), Live(header = text("TINT L2"), line1 = text("LINE ONE"), line2 = text("TINT LINE TWO", tint)), colorId = tint)
             }
             for (tint in accentCases) {
                 live(

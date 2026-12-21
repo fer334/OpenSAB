@@ -98,6 +98,21 @@ class BaseStateManagerTest {
     )
 
     @Test
+    fun labMayWaiveConfirmedGrantButStillRejectsAnInterruptingPage() = testScope.runTest {
+        val input = FakeInputDispatcher()
+        val interrupts = TestInterruptSource()
+        val engine = manager(RecordingScreenProjector(), interruptSource = interrupts)
+        engine.start(input, backgroundScope)
+        runCurrent()
+
+        assertFalse(engine.isReadyForLab())
+        assertTrue(engine.isReadyForLab(requireConfirmedGrant = false))
+        interrupts.claim(StubPageProvider("Call", liveScreen()))
+        runCurrent()
+        assertFalse(engine.isReadyForLab(requireConfirmedGrant = false))
+    }
+
+    @Test
     fun queuedReplacementCannotOverwriteAnInterrupt() = runTest {
         for (claim in listOf("Crash", "Call", "Message", "Garage")) {
             verifyQueuedReplacement(claim)

@@ -1,6 +1,7 @@
 package com.opensab.app.debug.lab
 
 import android.Manifest
+import android.speech.tts.TextToSpeech
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -59,9 +60,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -100,6 +104,8 @@ class ClusterLabActivity : ComponentActivity() {
         setContent {
             OpenSABTheme {
                 val state by viewModel.uiState.collectAsState()
+                val step by viewModel.overlayStep.collectAsState()
+                val resume by viewModel.overlayResume.collectAsState()
                 val backBlockedMessage = stringResource(R.string.debug_lab_back_blocked)
 
                 BackHandler(enabled = state.isActiveRun) {
@@ -136,7 +142,11 @@ class ClusterLabActivity : ComponentActivity() {
                     onToggleExtension = viewModel::toggleExtension,
                     onSelectDwell = viewModel::selectDwellMs,
                     onSetRecordVideo = viewModel::setRecordVideo,
-                    onStart = viewModel::startRun,
+                    onStart = { viewModel.startRun() },
+                    step = step,
+                    canResume = resume != null,
+                    onResume = { viewModel.startRun(resume = true) },
+                    onAnswer = viewModel::answerOverlay,
                     onStop = viewModel::stopRun,
                     onShareSummary = { viewModel.shareSummaryZip(this) },
                     onCopyPullCommand = { cmd ->
@@ -168,6 +178,10 @@ private fun ClusterLabScreen(
     onSelectDwell: (Long) -> Unit,
     onSetRecordVideo: (Boolean) -> Unit,
     onStart: () -> Unit,
+    step: LabOverlayStep?,
+    canResume: Boolean,
+    onResume: () -> Unit,
+    onAnswer: (LabOverlayStep, LabStepResult) -> Unit,
     onStop: () -> Unit,
     onShareSummary: () -> Unit,
     onCopyPullCommand: (String) -> Unit
@@ -176,6 +190,16 @@ private fun ClusterLabScreen(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding(),
+        bottomBar = {
+            if (state.standalone == LabExtension.OPT_HANDOVER_NATIVE_OVERLAY) {
+                Surface(shadowElevation = 4.dp) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.debug_lab_overlay_stationary), style = MaterialTheme.typography.titleLarge)
+                        OverlayPrompt(step, onAnswer)
+                    }
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -219,6 +243,13 @@ private fun ClusterLabScreen(
             }
 
             item {
+                if (state.standalone == LabExtension.OPT_HANDOVER_NATIVE_OVERLAY) {
+                    if (canResume && !state.isActiveRun) {
+                        OutlinedButton(onClick = onResume, enabled = state.canStart) {
+                            Text(stringResource(R.string.debug_lab_overlay_resume))
+                        }
+                    }
+                }
                 PrimaryControlCard(
                     state = state,
                     onStart = onStart,
@@ -415,6 +446,51 @@ private fun CameraPreviewCard(
 }
 
 @Composable
+private fun OverlayPrompt(step: LabOverlayStep?, onAnswer: (LabOverlayStep, LabStepResult) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var voice by remember { mutableStateOf<TextToSpeech?>(null) }
+    var voiceReady by remember { mutableStateOf(false) }
+    DisposableEffect(context) {
+        val engine = TextToSpeech(context) { status -> voiceReady = status == TextToSpeech.SUCCESS }
+        voice = engine
+        onDispose {
+            voice = null
+            voiceReady = false
+            engine.shutdown()
+        }
+    }
+    val message = step?.let {
+        stringResource(when (it) {
+            LabOverlayStep.OIL_WARNING -> R.string.debug_lab_overlay_oil
+            LabOverlayStep.DISMISS_WARNING -> R.string.debug_lab_overlay_dismiss
+            LabOverlayStep.START_ENGINE -> R.string.debug_lab_overlay_engine
+            LabOverlayStep.HOLD_RIGHT -> R.string.debug_lab_overlay_right
+            LabOverlayStep.REQUEST_AGAIN -> R.string.debug_lab_overlay_request
+        })
+    }
+    val stationary = stringResource(R.string.debug_lab_overlay_stationary)
+    LaunchedEffect(message, voiceReady) {
+        voice?.stop()
+        if (voiceReady && message != null) {
+            voice?.language = context.resources.configuration.locales[0]
+            val prompt = if (step == LabOverlayStep.OIL_WARNING) "$stationary. $message" else message
+            voice?.speak(prompt, TextToSpeech.QUEUE_FLUSH, null, step.name)
+        }
+    }
+    if (step != null && message != null) {
+        Text(message, style = MaterialTheme.typography.headlineSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { onAnswer(step, LabStepResult.DONE) }) {
+                Text(stringResource(R.string.debug_lab_overlay_done))
+            }
+            OutlinedButton(onClick = { onAnswer(step, LabStepResult.SKIPPED) }) {
+                Text(stringResource(R.string.debug_lab_overlay_skip))
+            }
+        }
+    }
+}
+
+@Composable
 private fun PrimaryControlCard(
     state: ClusterLabUiState,
     onStart: () -> Unit,
@@ -452,7 +528,9 @@ private fun PrimaryControlCard(
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.size(8.dp))
                 Text(
-                    text = "${stringResource(R.string.debug_lab_button_start)} (${state.estimatedTxCount} TX)",
+                    text = if (state.standalone == null) {
+                        "${stringResource(R.string.debug_lab_button_start)} (${state.estimatedTxCount} TX)"
+                    } else stringResource(R.string.debug_lab_button_start),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -603,10 +681,17 @@ private fun PreflightCard(state: ClusterLabUiState) {
                 label = stringResource(R.string.debug_lab_preflight_connected),
                 ok = PreflightBlocker.NO_SESSION !in blockers && PreflightBlocker.BLE_DISCONNECTED !in blockers
             )
-            PreflightRow(
-                label = stringResource(R.string.debug_lab_preflight_screen_granted),
-                ok = PreflightBlocker.NOT_CONFIRMED_SAB_MODE !in blockers && PreflightBlocker.NO_SESSION !in blockers
-            )
+            if (state.standalone == null) {
+                PreflightRow(
+                    label = stringResource(R.string.debug_lab_preflight_screen_granted),
+                    ok = PreflightBlocker.NOT_CONFIRMED_SAB_MODE !in blockers && PreflightBlocker.NO_SESSION !in blockers
+                )
+            } else if (PreflightBlocker.SAB_MODE_RETRY_ACTIVE in blockers) {
+                PreflightRow(
+                    label = stringResource(R.string.debug_lab_preflight_retry_active),
+                    ok = false
+                )
+            }
             PreflightRow(
                 label = stringResource(R.string.debug_lab_preflight_clean_state),
                 ok = PreflightBlocker.ENGINE_BUSY !in blockers && PreflightBlocker.NO_SESSION !in blockers
@@ -713,6 +798,8 @@ private fun ExtensionsCard(
                     LabExtension.ATLAS_UNKNOWN -> R.string.debug_lab_ext_atlas_unknown
                     LabExtension.COLORS_UNASSIGNED -> R.string.debug_lab_ext_colors_unassigned
                     LabExtension.ACTIONS_SAMPLE -> R.string.debug_lab_ext_actions_sample
+                    LabExtension.OPT_GATT_PASSIVE_SNIFF -> R.string.debug_lab_ext_passive
+                    LabExtension.OPT_HANDOVER_NATIVE_OVERLAY -> R.string.debug_lab_ext_overlay
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -722,7 +809,7 @@ private fun ExtensionsCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(labelRes), style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "+${ext.nominalTx} TX",
+                            text = if (ext.isStandalone) stringResource(R.string.debug_lab_standalone) else "+${ext.nominalTx} TX",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -47,6 +48,11 @@ class SabModeRetry(
     private val spacing: Duration = 1.seconds
 ) {
 
+    private val openWindows = AtomicInteger()
+
+    /** True through the opening request, retries and final fallback, including in-flight writes. */
+    val isWindowOpen: Boolean get() = openWindows.get() > 0
+
     private enum class Outcome { GRANTED, TIMED_OUT, HU_MODE, SPACED }
 
     /**
@@ -68,6 +74,7 @@ class SabModeRetry(
         hasGranted: () -> Boolean = { false },
         assumeGranted: () -> Unit
     ): Job {
+        openWindows.incrementAndGet()
         val huModeSeen = Channel<Unit>(Channel.CONFLATED)
         val granted = AtomicBoolean(hasGranted() || mode.value == DashboardMode.SAB_MODE)
         val listener = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -85,21 +92,23 @@ class SabModeRetry(
             request()
         } catch (failure: Throwable) {
             listener.cancel()
+            openWindows.decrementAndGet()
             throw failure
         }
 
         return scope.launch {
-            try {
-                val outcome = awaitGrantOrTimeout(mode, huModeSeen, granted, request)
-                if (outcome == Outcome.TIMED_OUT && !hasGranted()) {
-                    Log.w("No 0x09 %d ms after REQUEST_SAB_MODE: requesting SAB_MODE once more", timeout.inWholeMilliseconds)
-                    request()
-                    if (fallbacks.projectWithoutGrant && !granted.get() && !hasGranted()) {
-                        assumeGranted()
-                    }
+            val outcome = awaitGrantOrTimeout(mode, huModeSeen, granted, request)
+            if (outcome == Outcome.TIMED_OUT && !hasGranted()) {
+                Log.w("No 0x09 %d ms after REQUEST_SAB_MODE: requesting SAB_MODE once more", timeout.inWholeMilliseconds)
+                request()
+                if (fallbacks.projectWithoutGrant && !granted.get() && !hasGranted()) {
+                    assumeGranted()
                 }
-            } finally {
+            }
+        }.also { job ->
+            job.invokeOnCompletion {
                 listener.cancel()
+                openWindows.decrementAndGet()
             }
         }
     }

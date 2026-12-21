@@ -358,6 +358,7 @@ class SessionHarness(
     )
     val liveSessionLinkHolder = LiveSessionLinkHolder()
     val sabModeWatchdog = SabModeWatchdog(timeout = 10.seconds)
+    val sabModeRetry = SabModeRetry()
     val sessionPipeline: SessionPipeline = DefaultSessionPipeline(
         sessionManager = OrchestratorModule.provideSecuritySessionManager(InMemorySecureKeyStore()),
         vehicleReader = DefaultVehicleInfoReader(),
@@ -368,7 +369,7 @@ class SessionHarness(
         capabilitiesHolder = capabilities,
         controlPointGateway = controlPointGateway,
         sabModeWatchdog = sabModeWatchdog,
-        sabModeRetry = SabModeRetry(),
+        sabModeRetry = sabModeRetry,
         onSabModeNotGranted = mirror::publishGrantOverdue,
         sabModeFallbacks = SessionModule.sabModeFallbacksFrom(settings),
         activeIndicatorsPublisher = indicators,
