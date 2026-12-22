@@ -12,7 +12,7 @@ struct OpenSABApp: App {
             NavigationStack {
                 List {
                     Section {
-                        Text("Preview only. Finds compatible Bluetooth advertisements and checks the advertised service when you connect while parked. Does not send data to the cluster or display content on it.")
+                        Text("Experimental preview. Connect while parked to read available vehicle information. No projection, control, or firmware operations.")
                         Toggle("Demo mode", isOn: $demo)
                         if demo {
                             Text("Simulated results. Bluetooth is not used.")
@@ -25,6 +25,17 @@ struct OpenSABApp: App {
                                 else { discovery.start() }
                             }
                             Text(discovery.message).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !demo && discovery.hasConnectionAttempt {
+                        Section("Vehicle information (read only)") {
+                            ForEach(VehicleField.allCases) { field in
+                                VStack(alignment: .leading) {
+                                    Text(field.title)
+                                    Text(discovery.vehicleValues[field] ?? "Not read")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                     Section("Discovered clusters") {
@@ -87,6 +98,10 @@ final class ClusterDiscovery: NSObject, ObservableObject, @preconcurrency CBCent
     private var disconnectMessage = "Disconnected. Tap a cluster to retry."
     private var connectionTimeout: Task<Void, Never>?
     private var requested = false
+    private var vehicleCharacteristics: [VehicleField: CBCharacteristic] = [:]
+    private var readQueue: [VehicleField] = []
+    private var activeRead: VehicleField?
+    @Published private(set) var vehicleValues: [VehicleField: String] = [:]
     @Published private(set) var hasConnectionAttempt = false
     private var timeout: Task<Void, Never>?
     @Published private(set) var clusters: [DiscoveredCluster] = []
@@ -112,6 +127,7 @@ final class ClusterDiscovery: NSObject, ObservableObject, @preconcurrency CBCent
               let peripheral = peripherals[id], selected == nil else { return }
         finish("Scan stopped.")
         selected = peripheral
+        vehicleValues = [:]
         hasConnectionAttempt = true
         disconnecting = false
         message = "Connecting…"
@@ -139,6 +155,10 @@ final class ClusterDiscovery: NSObject, ObservableObject, @preconcurrency CBCent
     private func clearConnection(_ status: String) {
         connectionTimeout?.cancel()
         connectionTimeout = nil
+        activeRead = nil
+        readQueue.removeAll()
+        vehicleCharacteristics.removeAll()
+        vehicleValues = [:]
         selected?.delegate = nil
         selected = nil
         disconnecting = false
@@ -165,13 +185,68 @@ final class ClusterDiscovery: NSObject, ObservableObject, @preconcurrency CBCent
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === selected, !disconnecting else { return }
-        if error == nil, peripheral.services?.contains(where: { $0.uuid == vehicleInfo }) == true {
-            connectionTimeout?.cancel()
-            connectionTimeout = nil
-            message = "Connected. Vehicle Information service found."
-        } else {
-            cancelConnection("Vehicle Information service could not be verified. No data was sent.")
+        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == vehicleInfo }) else {
+            cancelConnection("Vehicle Information service could not be verified.")
+            return
         }
+        message = "Connected. Discovering vehicle information…"
+        peripheral.discoverCharacteristics(VehicleField.allCases.map { CBUUID(string: $0.uuid) }, for: service)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === selected, !disconnecting, service.uuid == vehicleInfo else { return }
+        connectionTimeout?.cancel()
+        connectionTimeout = nil
+        guard error == nil else {
+            message = "Connected, but vehicle information is unavailable."
+            return
+        }
+        for field in VehicleField.allCases {
+            if let characteristic = service.characteristics?.first(where: { $0.uuid == CBUUID(string: field.uuid) }),
+               characteristic.properties.contains(.read) {
+                vehicleCharacteristics[field] = characteristic
+                readQueue.append(field)
+            } else {
+                vehicleValues[field] = "Not offered for reading"
+            }
+        }
+        readNext(peripheral)
+    }
+
+    private func readNext(_ peripheral: CBPeripheral) {
+        guard peripheral === selected, !disconnecting, activeRead == nil else { return }
+        guard !readQueue.isEmpty else {
+            message = "Connected. Vehicle information check finished."
+            return
+        }
+        let field = readQueue.removeFirst()
+        guard let characteristic = vehicleCharacteristics[field] else { return }
+        activeRead = field
+        message = "Reading " + field.title + "…"
+        connectionTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) }
+            catch { return }
+            self?.cancelConnection("Information read timed out. Tap to reconnect.")
+        }
+        peripheral.readValue(for: characteristic)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === selected, !disconnecting, let field = activeRead,
+              characteristic === vehicleCharacteristics[field] else { return }
+        connectionTimeout?.cancel()
+        connectionTimeout = nil
+        activeRead = nil
+        if let error {
+            vehicleValues[field] = "Unavailable"
+            // Respect operating-system or peripheral authorization. Stop rather than retrying
+            // or attempting to change the security state; keep successful results visible.
+            readQueue.removeAll()
+            message = "Connected. Read stopped: " + error.localizedDescription
+            return
+        }
+        vehicleValues[field] = characteristic.value.flatMap { field.decode($0) } ?? "Invalid or empty value"
+        readNext(peripheral)
     }
 
     private func finish(_ status: String) {

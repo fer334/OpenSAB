@@ -1,6 +1,6 @@
 # OpenSAB for iOS (experimental)
 
-This is a SwiftUI prototype for iOS 18+. It is not yet an iOS replacement for OpenSAB Android and does not project content onto a motorcycle's screen. Keep the motorcycle parked for all Bluetooth checks. The demo is simulated and is not evidence of hardware support.
+This is a SwiftUI prototype for iOS 18+. It is not yet an iOS replacement for OpenSAB Android and does not project content onto a motorcycle's screen. Keep the motorcycle parked for all Bluetooth checks. The demo is simulated and is not evidence of hardware support. The first IPA was confirmed by the tester to connect and discover Vehicle Information. The second preview attempts to read only the six documented, readable characteristics of that service, displays decoded data locally, and stops on a read error. The upstream session establishes security before reading identity; a successful BLE connection alone does not establish that session. This preview does not implement or bypass application-layer security, write characteristic data, or access the firmware service.
 
 ## Xcode
 
@@ -25,6 +25,8 @@ For local package-validator tests (no Xcode required):
 ```sh
 cd ios
 python3 -m unittest discover -s ci
+# With Swift 5.9+ installed, independently test the vehicle information decoder:
+swift test
 ```
 
 See [the implementation and contribution plan](CONTRIBUTING-UPSTREAM.md) for feature parity, testing and what remains unverified.

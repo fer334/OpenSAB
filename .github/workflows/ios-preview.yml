@@ -28,6 +28,8 @@ jobs:
           xcodegen --version
       - name: Test package validation
         run: python3 -m unittest discover -s ci
+      - name: Test vehicle information decoder
+        run: swift test
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Compile for simulator
