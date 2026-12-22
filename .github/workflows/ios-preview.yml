@@ -1,0 +1,83 @@
+name: OpenSAB iOS preview
+
+on:
+  push:
+    branches: [ios/ipa-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opensab-ios-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode and install XcodeGen
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen --version
+      - name: Test package validation
+        run: python3 -m unittest discover -s ci
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Compile for simulator
+        run: |
+          xcodebuild -project OpenSAB.xcodeproj -scheme OpenSAB \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData-Simulator CODE_SIGNING_ALLOWED=NO build
+      - name: Compile for iPhone and package IPA
+        run: |
+          xcodebuild -project OpenSAB.xcodeproj -scheme OpenSAB \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData-Device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir -p artifact/Payload
+          /usr/bin/ditto DerivedData-Device/Build/Products/Release-iphoneos/OpenSAB.app \
+            artifact/Payload/OpenSAB.app
+          cd artifact
+          /usr/bin/ditto -c -k --keepParent Payload OpenSAB-iOS-unsigned.ipa
+          python3 ../ci/verify_ipa.py OpenSAB-iOS-unsigned.ipa
+          shasum -a 256 OpenSAB-iOS-unsigned.ipa > OpenSAB-iOS-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenSAB-iOS-unsigned
+          path: |
+            ios/artifact/OpenSAB-iOS-unsigned.ipa
+            ios/artifact/OpenSAB-iOS-unsigned.ipa.sha256
+          if-no-files-found: error
+
+  prerelease:
+    if: github.repository == 'fer334/OpenSAB' && github.ref == 'refs/heads/ios/ipa-preview'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OpenSAB-iOS-unsigned
+          path: artifact
+      - name: Publish immutable per-commit prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ios-preview-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; not overwriting it."
+            exit 0
+          fi
+          (cd artifact && sha256sum -c OpenSAB-iOS-unsigned.ipa.sha256)
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "OpenSAB iOS preview ${GITHUB_SHA:0:12}" \
+            --notes 'Experimental unsigned build for sideloading. Requires signing before installing. TFT projection and Android feature parity are not verified.' \
+            artifact/OpenSAB-iOS-unsigned.ipa artifact/OpenSAB-iOS-unsigned.ipa.sha256
