@@ -1,0 +1,39 @@
+name: OpenSAB
+targets:
+  OpenSAB:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [Sources]
+    info:
+      path: Generated/OpenSAB-Info.plist
+      properties:
+        UIBackgroundModes: [location, bluetooth-central]
+        NSLocationWhenInUseUsageDescription: "Record rides locally and plan routes when you explicitly start those features."
+        NSAppleMusicUsageDescription: "Control your authorized Apple Music playback when you open Music."
+        NSBluetoothAlwaysUsageDescription: "Find nearby compatible Honda instrument clusters and connect when you select one."
+        CFBundleDisplayName: OpenSAB
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opensab.ios
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_KEY_CFBundleDisplayName: OpenSAB
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Find nearby compatible Honda instrument clusters and connect when you select one."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Record rides locally and plan routes when you explicitly start those features."
+        INFOPLIST_KEY_NSAppleMusicUsageDescription: "Control your authorized Apple Music playback when you open Music."
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.3.0"
+        CURRENT_PROJECT_VERSION: "3"
+schemes:
+  OpenSAB:
+    build:
+      targets:
+        OpenSAB: all

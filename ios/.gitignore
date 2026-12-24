@@ -1,0 +1,9 @@
+OpenSAB.xcodeproj/
+DerivedData/
+
+__pycache__/
+DerivedData-*/
+artifact/
+
+.build/
+Generated/

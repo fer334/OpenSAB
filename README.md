@@ -75,8 +75,8 @@ Controlled from your left handlebar switch, with voice and sound cues through yo
 
 OpenSAB is ridden daily on a **2024 Honda CB650R** (5" colour TFT) with a Google Pixel 7. Other Honda motorcycles with the same Bluetooth unit (CBR650R, CB750 Hornet, XL750 Transalp, NX500, Forza, X-ADV and others that work with Honda's app) should work too — when you pair a new bike, OpenSAB asks whether your dash is **colour TFT** or **segment LCD** and adapts to it.
 
-**Requirements:**
-- **Android 8.0 or newer**, 64-bit (`arm64-v8a`), with Bluetooth. No iOS version.
+**Requirements (original app):**
+- **Android 8.0 or newer**, 64-bit (`arm64-v8a`), with Bluetooth. The original project is Android-only. This fork has a separate experimental [iOS 18+ companion port and feature matrix](ios/README.md); hardware projection and Android parity are not established.
 - **Google Maps**, **Organic Maps**, or **CoMaps** for turn-by-turn guidance. Starting a route by destination requires **Google Maps**.
 
 Tried it on your bike? A quick [compatibility report](../../issues/new/choose) helps a lot, even if it just works. See the [Compatible Bikes](../../wiki/Compatible-Bikes) list in the wiki.
