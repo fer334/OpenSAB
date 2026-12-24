@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios
@@ -36,13 +36,40 @@ jobs:
         run: |
           xcodebuild -project OpenSAB.xcodeproj -scheme OpenSAB \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath DerivedData-Simulator CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath DerivedData-Simulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Run simulator UI smoke tests
+        run: |
+          simulator=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next((v["udid"] for k,vs in sorted(d.items(),reverse=True) if "iOS-" in k and int(k.rsplit("iOS-",1)[1].split("-")[0]) >= 18 for v in vs if v["name"].startswith("iPhone") and v.get("isAvailable")), ""))')
+          if [[ -z "$simulator" ]]; then
+            echo "No iPhone simulator available on this runner"
+            exit 1
+          fi
+          xcrun simctl bootstatus "$simulator" -b
+          xcodebuild -project OpenSAB.xcodeproj -scheme OpenSABSmoke \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -derivedDataPath DerivedData-Smoke ARCHS=arm64 ONLY_ACTIVE_ARCH=NO -parallel-testing-enabled NO test
       - name: Compile for iPhone and package IPA
         run: |
           xcodebuild -project OpenSAB.xcodeproj -scheme OpenSAB \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath DerivedData-Device ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+            OPEN_SAB_GIT_SHA="$GITHUB_SHA" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          # SwiftPM normally embeds the dynamic package automatically. Preserve the verified
+          # iPhone slice and its licenses even if the Xcode copy step strips resources.
+          app=DerivedData-Device/Build/Products/Release-iphoneos/OpenSAB.app
+          destination="$app/Frameworks/CLiteRTLM.framework"
+          source_framework="$(find DerivedData-Device/SourcePackages/artifacts -type d -path '*/CLiteRTLM.xcframework/ios-arm64/CLiteRTLM.framework' -print -quit)"
+          if [[ -z "$source_framework" || ! -f "$source_framework/CLiteRTLM" ]]; then
+            echo "Missing resolved LiteRT-LM iPhone framework"
+            exit 1
+          fi
+          mkdir -p "$app/Frameworks"
+          if [[ ! -f "$destination/CLiteRTLM" ]]; then
+            /usr/bin/ditto "$source_framework" "$destination"
+            rm -rf "$destination/Headers" "$destination/Modules" "$destination/PrivateHeaders"
+          fi
+          /usr/bin/ditto "$source_framework/LICENSE" "$destination/LICENSE"
+          /usr/bin/ditto "$source_framework/third_party_licenses.bundle" "$destination/third_party_licenses.bundle"
           mkdir -p artifact/Payload
           /usr/bin/ditto DerivedData-Device/Build/Products/Release-iphoneos/OpenSAB.app \
             artifact/Payload/OpenSAB.app

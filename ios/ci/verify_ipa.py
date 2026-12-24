@@ -10,12 +10,12 @@ LC_BUILD_VERSION = 0x32
 IOS_DEVICE = 2
 
 
-def verify_device_binary(data):
+def verify_device_binary(data, expected_filetype=2):
     if len(data) < 32:
         raise ValueError("Truncated Mach-O")
     magic, cpu, _, filetype, count, size, _, _ = struct.unpack_from("<8I", data)
-    if magic != 0xFEEDFACF or cpu != ARM64 or filetype != 2:
-        raise ValueError("Expected a thin arm64 Mach-O executable")
+    if magic != 0xFEEDFACF or cpu != ARM64 or filetype != expected_filetype:
+        raise ValueError("Expected a thin arm64 Mach-O binary")
     end = 32 + size
     if end > len(data):
         raise ValueError("Truncated load commands")
@@ -67,6 +67,19 @@ def verify_ipa(path):
         if set(info.get("UIBackgroundModes", [])) != {"location", "bluetooth-central"}:
             raise ValueError("Unexpected UIBackgroundModes")
         verify_device_binary(archive.read(APP + "OpenSAB"))
+        framework = APP + "Frameworks/CLiteRTLM.framework/"
+        if framework + "CLiteRTLM" not in archive.namelist():
+            raise ValueError("LiteRT-LM device framework is missing")
+        verify_device_binary(archive.read(framework + "CLiteRTLM"), expected_filetype=6)
+        if framework + "third_party_licenses.bundle/oss_licenses.zip" not in archive.namelist():
+            raise ValueError("LiteRT-LM third-party license bundle is missing")
+        if framework + "LICENSE" not in archive.namelist():
+            raise ValueError("LiteRT-LM framework license is missing")
+        if any(name.endswith(".litertlm") for name in archive.namelist()):
+            raise ValueError("The optional model must not be packaged in the IPA")
+        from re import fullmatch
+        if not fullmatch(r"[0-9a-f]{40}", str(info.get("OpenSABGitSHA", ""))):
+            raise ValueError("Missing immutable build SHA")
     return info
 
 

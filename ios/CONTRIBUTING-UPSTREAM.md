@@ -45,3 +45,7 @@ Usar estados **verificada / alternativa iOS / bloqueada / sin probar** en el REA
 ## Actual 0.3 migration status
 
 The fork-only [feature matrix](README.md) supersedes the initial discovery-only status. Code for normal, opt-in SAB session negotiation and strict acknowledged display cards is experimental. The original Android source and signing workflow are unchanged. Neither a green simulator build nor an IPA package proves Honda hardware parity. Obtain parked test results and ask the upstream maintainer before opening a contribution; do not claim iOS feature parity in upstream release notes.
+
+## Parity iteration 0.4
+
+See the current iOS matrix in README.md. This iteration consolidates session/TFT, navigation, rides, media/communications and the Android-compatible local Assist model plus weather/garage/update alternatives. iOS platform restrictions are not represented as successful parity. Keep one feature-complete test commit in the fork, verify simulator and phone package before distributing, record separate physical results, and agree on upstream scope with the maintainer only after obtaining the rider's approval.

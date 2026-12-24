@@ -6,9 +6,10 @@ struct RidePoint: Codable, Equatable {
     let longitude: Double
     let altitude: Double
     let timestamp: Date
+    var breakBefore: Bool? = nil
 
     var valid: Bool {
-        latitude.isFinite && longitude.isFinite && altitude.isFinite &&
+        latitude.isFinite && longitude.isFinite && altitude.isFinite && timestamp.timeIntervalSinceReferenceDate.isFinite &&
         (-90...90).contains(latitude) && (-180...180).contains(longitude)
     }
 
@@ -27,12 +28,50 @@ struct RideRecord: Codable, Identifiable {
     var start: Date
     var end: Date?
     var points: [RidePoint] = []
-    var distanceMeters: Double {
-        zip(points, points.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+    var name: String?
+    var notes: String?
+    var excludedGapSeconds: Double?
+    var trackSegments: [[RidePoint]] {
+        var segments: [[RidePoint]] = []
+        for point in points {
+            if segments.isEmpty || point.breakBefore == true { segments.append([]) }
+            segments[segments.count - 1].append(point)
+        }
+        return segments
     }
-    var duration: TimeInterval { max(0, (end ?? points.last?.timestamp ?? start).timeIntervalSince(start)) }
+    private var connectedPairs: [(RidePoint, RidePoint)] {
+        zip(points, points.dropFirst()).filter { $0.1.breakBefore != true }
+    }
+    /// Combining copies of completed, disjoint records preserves all fixes
+    /// and inserts a track break instead of inventing travel between rides.
+    static func merged(_ input: [RideRecord]) -> RideRecord? {
+        let ordered = input.sorted { $0.start < $1.start }
+        guard ordered.count >= 2, Set(ordered.map(\.id)).count == ordered.count,
+              ordered.allSatisfy({ $0.end != nil && $0.end! >= $0.start && !$0.points.isEmpty }),
+              ordered.reduce(0, { $0 + $1.points.count }) <= 100_000 else { return nil }
+        var result = ordered[0]
+        result.id = UUID()
+        result.name = "Merged ride"
+        result.notes = ordered.map { [$0.name, $0.notes].compactMap { $0 }.joined(separator: "\n") }
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        for next in ordered.dropFirst() {
+            guard let priorEnd = result.end, priorEnd <= next.start,
+                  let priorFix = result.points.last, let nextFix = next.points.first,
+                  priorFix.timestamp < nextFix.timestamp else { return nil }
+            var points = next.points
+            points[0].breakBefore = true
+            result.points += points
+            result.excludedGapSeconds = (result.excludedGapSeconds ?? 0) + (next.excludedGapSeconds ?? 0) + next.start.timeIntervalSince(priorEnd)
+            result.end = next.end
+        }
+        return result
+    }
+    var distanceMeters: Double {
+        connectedPairs.reduce(0) { $0 + $1.0.distance(to: $1.1) }
+    }
+    var duration: TimeInterval { max(0, (end ?? points.last?.timestamp ?? start).timeIntervalSince(start) - (excludedGapSeconds ?? 0)) }
     var elevationGain: Double {
-        zip(points, points.dropFirst()).reduce(0) { $0 + max(0, $1.1.altitude - $1.0.altitude) }
+        connectedPairs.reduce(0) { $0 + max(0, $1.1.altitude - $1.0.altitude) }
     }
 
     mutating func append(_ point: RidePoint) -> Bool {
@@ -45,9 +84,59 @@ struct RideRecord: Codable, Identifiable {
         return true
     }
 
+    /// GPS-only estimates. Long observation gaps are not treated as continuous travel.
+    var movingStatistics: MovingStatistics {
+        var moving = 0.0, distance = 0.0, fastest = 0.0
+        for (a, b) in connectedPairs {
+            let seconds = b.timestamp.timeIntervalSince(a.timestamp)
+            guard seconds >= 1, seconds <= 30 else { continue }
+            let segment = a.distance(to: b)
+            let speed = segment / seconds
+            guard speed >= 1.5, speed < 100 else { continue }
+            moving += seconds; distance += segment; fastest = max(fastest, speed)
+        }
+        return MovingStatistics(seconds: moving, distanceMeters: distance,
+                                averageKmh: moving > 0 ? 3.6 * distance / moving : nil,
+                                fastestKmh: moving > 0 ? 3.6 * fastest : nil)
+    }
+
+    /// Count well-spaced changes of GPS track heading, not actual road
+    /// curves or motorcycle lean. Two legs must be short in time and long
+    /// enough in distance to reduce stationary and single-fix noise.
+    var observedDirectionChanges: Int {
+        var count = 0
+        for segment in trackSegments where segment.count >= 3 {
+            for i in 1..<(segment.count - 1) {
+                let a = segment[i - 1], b = segment[i], c = segment[i + 1]
+                let firstTime = b.timestamp.timeIntervalSince(a.timestamp)
+                let nextTime = c.timestamp.timeIntervalSince(b.timestamp)
+                guard (1...30).contains(firstTime), (1...30).contains(nextTime),
+                      a.distance(to: b) >= 40, b.distance(to: c) >= 40 else { continue }
+                func bearing(_ x: RidePoint, _ y: RidePoint) -> Double {
+                    let rad = Double.pi / 180
+                    let p = x.latitude * rad, q = y.latitude * rad
+                    let l = (y.longitude - x.longitude) * rad
+                    return atan2(sin(l) * cos(q), cos(p) * sin(q) - sin(p) * cos(q) * cos(l))
+                }
+                let difference = abs(bearing(a, b) - bearing(b, c)).truncatingRemainder(dividingBy: 2 * Double.pi)
+                let turn = min(difference, 2 * Double.pi - difference)
+                if turn >= .pi / 4 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    struct MovingStatistics {
+        let seconds: Double
+        let distanceMeters: Double
+        let averageKmh: Double?
+        let fastestKmh: Double?
+    }
+
     struct PrivacyZone: Codable, Equatable {
         let center: RidePoint
         let radiusMeters: Double
+        var valid: Bool { center.valid && radiusMeters.isFinite && (1...100_000).contains(radiusMeters) }
     }
     struct Split: Identifiable {
         let id: Int
@@ -59,7 +148,7 @@ struct RideRecord: Codable, Identifiable {
         var distance = 0.0
         var elapsed = 0.0
         var total = 0.0
-        for (a,b) in zip(points, points.dropFirst()) {
+        for (a,b) in connectedPairs {
             var segment = a.distance(to: b)
             var seconds = max(0, b.timestamp.timeIntervalSince(a.timestamp))
             while distance + segment >= 1000, segment > 0 {
@@ -77,16 +166,35 @@ struct RideRecord: Codable, Identifiable {
     }
     // Break the track at hidden points so export does not connect private gaps.
     func exportSegments(trimMeters: Double, zones: [PrivacyZone] = []) -> [[RidePoint]] {
-        let trim = max(0, trimMeters)
-        guard let first = points.first, let last = points.last else { return [] }
+        guard trimMeters.isFinite, trimMeters >= 0, zones.allSatisfy(\.valid),
+              !points.isEmpty else { return [] }
+        var hiddenZones = zones
+        if trimMeters > 0 {
+            for segment in trackSegments {
+                if let first = segment.first, let last = segment.last {
+                    hiddenZones += [.init(center: first, radiusMeters: trimMeters), .init(center: last, radiusMeters: trimMeters)]
+                }
+            }
+        }
         var segments: [[RidePoint]] = []
         var current: [RidePoint] = []
         for point in points {
-            let hidden = (trim > 0 && (first.distance(to: point) < trim || last.distance(to: point) < trim))
-                || zones.contains { $0.radiusMeters > 0 && $0.center.distance(to: point) < $0.radiusMeters }
+            if point.breakBefore == true && !current.isEmpty {
+                segments.append(current); current = []
+            }
+            let hidden = !point.valid || hiddenZones.contains { $0.center.distance(to: point) <= $0.radiusMeters }
             if hidden {
                 if !current.isEmpty { segments.append(current); current = [] }
-            } else { current.append(point) }
+            } else {
+                // Conservative triangle-inequality check: two visible fixes may still
+                // straddle a private circle. Never draw such a connecting segment.
+                if let prior = current.last, hiddenZones.contains(where: {
+                    $0.center.distance(to: prior) + $0.center.distance(to: point) <= prior.distance(to: point) + 2 * $0.radiusMeters
+                }) {
+                    segments.append(current); current = []
+                }
+                current.append(point)
+            }
         }
         if !current.isEmpty { segments.append(current) }
         return segments
@@ -99,7 +207,6 @@ struct RideRecord: Codable, Identifiable {
 
     func export(_ format: Format, trimMeters: Double, zones: [PrivacyZone] = []) throws -> Data {
         let segments = exportSegments(trimMeters: trimMeters, zones: zones)
-        let p = segments.flatMap { $0 }
         let iso = ISO8601DateFormatter()
         switch format {
         case .gpx:
@@ -116,8 +223,10 @@ struct RideRecord: Codable, Identifiable {
             let geometry: [String: Any] = ["type": "GeometryCollection", "geometries": geometries]
             return try JSONSerialization.data(withJSONObject: ["type": "Feature", "properties": [:], "geometry": geometry], options: [.sortedKeys])
         case .csv:
-            let rows = p.map { "\(iso.string(from: $0.timestamp)),\($0.latitude),\($0.longitude),\($0.altitude)" }
-            return Data((["time,latitude,longitude,altitude_m"] + rows).joined(separator: "\n").utf8)
+            let rows = segments.enumerated().flatMap { index, segment in
+                segment.map { "\(iso.string(from: $0.timestamp)),\($0.latitude),\($0.longitude),\($0.altitude),\(index + 1)" }
+            }
+            return Data((["time,latitude,longitude,altitude_m,segment"] + rows).joined(separator: "\n").utf8)
         }
     }
 }

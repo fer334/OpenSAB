@@ -44,8 +44,18 @@ enum SABProjectionCodec {
         if bytes.isEmpty { return Data([0]) }
         return Data([UInt8(bytes.count)]) + bytes + Data([0]) // fixed white
     }
-    static func liveCard(id: UInt8, header: String, line1: String, line2: String) -> Data {
-        // fixed black backgrounds, no action or content icons; omit their optional fields.
-        Data([1,id,1]) + textTLV(header) + Data([2,1,0,0,1,0]) + textTLV(line1) + textTLV(line2)
+    static func liveCard(id: UInt8, header: String, line1: String, line2: String, icon: TFTContentIcon? = nil) -> Data {
+        // fixed black backgrounds, no action icons; content icon uses its slot-specific tint.
+        Data([1,id,1]) + textTLV(header) + Data([2,1,0,0,1]) + iconBytes(icon) + textTLV(line1) + textTLV(line2)
+    }
+    // Fixed colors, slot-correct optional tints. No unknown action IDs.
+    private static func iconBytes(_ icon: TFTContentIcon?) -> Data {
+        icon.map { Data([$0.rawValue, 0]) } ?? Data([0])
+    }
+
+    static func menuCard(id: UInt8, header: String, line1: String, line2: String, icon: TFTContentIcon?) -> Data {
+        // Body type 1, arrows up/down/back/select with white tint.
+        Data([1,id,1]) + textTLV(header) + Data([1,1,3,0,4,0,1,0,2,0])
+            + iconBytes(icon) + textTLV(line1) + textTLV(line2)
     }
 }

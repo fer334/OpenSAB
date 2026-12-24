@@ -1,15 +1,22 @@
 name: OpenSAB
+packages:
+  LiteRTLM:
+    url: https://github.com/google-ai-edge/LiteRT-LM
+    exactVersion: "0.21.0"
 targets:
   OpenSAB:
     type: application
     platform: iOS
     deploymentTarget: "18.0"
     sources: [Sources]
+    dependencies:
+      - package: LiteRTLM
+        product: LiteRTLM
     info:
       path: Generated/OpenSAB-Info.plist
       properties:
         UIBackgroundModes: [location, bluetooth-central]
-        NSLocationWhenInUseUsageDescription: "Record rides locally and plan routes when you explicitly start those features."
+        NSLocationWhenInUseUsageDescription: "Record rides locally, plan routes, check weather or optional garage proximity only when you start those features."
         NSAppleMusicUsageDescription: "Control your authorized Apple Music playback when you open Music."
         NSBluetoothAlwaysUsageDescription: "Find nearby compatible Honda instrument clusters and connect when you select one."
         CFBundleDisplayName: OpenSAB
@@ -19,6 +26,7 @@ targets:
         CFBundlePackageType: APPL
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        OpenSABGitSHA: "$(OPEN_SAB_GIT_SHA)"
         UILaunchScreen: {}
     settings:
       base:
@@ -27,13 +35,35 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: OpenSAB
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Find nearby compatible Honda instrument clusters and connect when you select one."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Record rides locally and plan routes when you explicitly start those features."
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Record rides locally, plan routes, check weather or optional garage proximity only when you start those features."
         INFOPLIST_KEY_NSAppleMusicUsageDescription: "Control your authorized Apple Music playback when you open Music."
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "4"
+  OpenSABUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [UITests]
+    dependencies:
+      - target: OpenSAB
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opensab.ios.uitests
+        TEST_TARGET_NAME: OpenSAB
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
 schemes:
   OpenSAB:
     build:
       targets:
         OpenSAB: all
+  OpenSABSmoke:
+    build:
+      targets:
+        OpenSAB: all
+        OpenSABUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - OpenSABUITests

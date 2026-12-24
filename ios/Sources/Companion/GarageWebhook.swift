@@ -54,6 +54,8 @@ struct GarageWebhookView: View {
     @State private var status = ""
     @State private var confirm = false
     @State private var busy = false
+    @StateObject private var proximity = GarageProximityMonitor()
+    @Environment(\.scenePhase) private var phase
     private var target: URL? {
         guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme?.lowercased() == "https", let host = url.host,
@@ -77,14 +79,31 @@ struct GarageWebhookView: View {
                         catch { status = "Unable to clear Keychain." }
                     }
                 }
+                Section("Garage proximity prompt") {
+                    Text("Optional. Save your garage location while parked. The app only checks proximity while this screen is open, on this device; proximity never sends a request.")
+                        .font(.footnote)
+                    Button("Save current location") { proximity.saveCurrentLocation() }
+                    if proximity.hasSavedLocation {
+                        Stepper("Radius: \(Int(proximity.radius)) m", value: $proximity.radius, in: 50...500, step: 50)
+                        Button(proximity.watching ? "Stop checking" : "Check while this screen is open") {
+                            if proximity.watching { proximity.stop() } else { proximity.watch() }
+                        }
+                        Button("Forget location", role: .destructive) { proximity.forget() }
+                    }
+                    if proximity.nearby { Label("Garage is nearby", systemImage: "location.fill") }
+                    if !proximity.status.isEmpty { Text(proximity.status).font(.caption) }
+                }
                 Section {
                     Button("Trigger webhook…") { confirm = true }.disabled(target == nil || busy)
-                    Text("Only trigger when parked, with the garage door in view. No automatic proximity trigger or TFT control.").font(.footnote)
+                    Text("Only trigger when parked, with the garage door in view. No automatic webhook or TFT control.").font(.footnote)
                 }
             }
             if !status.isEmpty { Text(status).font(.caption) }
         }.navigationTitle("Garage")
         .onAppear { endpoint = GarageSecrets.read("endpoint"); token = GarageSecrets.read("token") }
+        .onDisappear { proximity.stop() }
+        .onChange(of: enabled) { _, enabled in if !enabled { proximity.stop() } }
+        .onChange(of: phase) { _, newPhase in if newPhase != .active { proximity.stop() } }
         .confirmationDialog("Send one HTTPS POST to \(target?.host ?? "configured host")?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Send webhook", role: .destructive) { Task { await send() } }
             Button("Cancel", role: .cancel) {}
